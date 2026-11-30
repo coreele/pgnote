@@ -9,8 +9,9 @@
 
 ## 参考资料
 
-- [PostgreSQL Internals (interdb.jp)](https://www.interdb.jp/pg/index.html)
+- [The Internals of PostgreSQL](https://www.interdb.jp/pg/index.html)
 - [PostgreSQL Source Code](https://github.com/postgres/postgres)
+- [PostgreSQL Internals](https://postgres-internals.cn)
 
 ---
 
