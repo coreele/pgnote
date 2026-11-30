@@ -16,7 +16,6 @@
 # Backend
 
 - [Tcop](./backend/tcop/tcop.md)
-  - [Protocol](./backend/tcop/protocol.md)
 - [Parser](./backend/parser/parser.md)
   - [Overview](./backend/parser/00_overview.md)
   - [Analyze](./backend/parser/01_analyze.md)
@@ -88,6 +87,10 @@
     - [Overview](./backend/storage/lmgr/01_overview.md)
     - [Update](./backend/storage/lmgr/02_update.md)
     - [Conflict](./backend/storage/lmgr/03_conflict.md)
+- [Replication](./backend/replication/replication.md)
+  - [README](./backend/replication/00_readme.md)
+  - [Streaming Replication & Log Decoding](./backend/replication/01_streaming_replication.md)
+  - [Replication Slot & Timeline](./backend/replication/02_replication_slot_timeline.md)
 - [Node](./backend/node/node.md)
   - [List](./backend/node/list.md)
 - [Utils](./backend/utils/utils.md)
@@ -101,10 +104,6 @@
   - [resowner](./backend/utils/resowner/resowner.md)
     - [README](./backend/utils/resowner/00_readme.md)
     - [Overview](./backend/utils/resowner/01_overview.md)
-- [replication](./backend/replication/replication.md)
-  - [README](./backend/replication/00_readme.md)
-  - [Streaming Replication & Log Decoding](./backend/replication/01_streaming_replication.md)
-  - [Replication Slot & Timeline](./backend/replication/02_replication_slot_timeline.md)
 
 ---
 
