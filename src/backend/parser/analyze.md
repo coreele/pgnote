@@ -50,7 +50,7 @@ typedef struct Query
 } Query;
 ```
 
-### Select
+### Transform
 
 `transformStmt` 处理三种不同 `select`(`select into` 会被视为 `create table as`，在 `transformOptionalselectInto` 中处理)
 
@@ -69,7 +69,7 @@ create table tb  as select n AS a, n * 10 AS b, n * 100 AS c FROM generate_serie
 select a, b FROM tb where a = 2;
 ```
 
-### 查询分析总体流程
+### Call Stack
 
 `transformselectStmt`
 
@@ -87,7 +87,7 @@ transformselectStmt
 	/* ... */
 ```
 
-## `transformFromClause`
+## RTEKind
 
 ### 对象层级关系
 
@@ -109,7 +109,7 @@ transformselectStmt
 7. 持久数据: `pg_class` + `pg_attribute`, `pg_attrdef`, `pg_index`, `pg_constraint`, `pg_rewrite`, ...
 
 ```text
-SQL: FROM tb
+SQL           : FROM tb
   ↓
 RangeVar      : 名字
   ↓
@@ -122,7 +122,7 @@ RelOptInfo    : 优化对象（代价）
 Relation      : 物理对象（存储）
 ```
 
-`Query` 查询树中的关键抽象: `Range Table`: A range table is a List of `RangeTblEntry` nodes.
+## Range Table
 
 ```cpp
 typedef struct Query
@@ -149,6 +149,8 @@ typedef enum RTEKind
 } RTEKind;
 ```
 
+## transformFromClause
+
 ```cpp
 transformFromClause
 	transformFromClauseItem
@@ -164,11 +166,7 @@ transformFromClause
 2. `parserOpenTable`: 访问元数据检索 `Relation`
 3. 将 `relid` 添加到 `RangeTblEntry` 并构建名称空间 `Item` 以供后续分析列
 
-### 检索表结构 `Relation`
-
-`parserOpenTable` 如何根据 `RangeVar`(表名) 找到 `Relation` 结构？
-
-1. 核心缓存定义
+### Cache
 
 `RelCache` (关系描述符缓存)
 
@@ -191,22 +189,12 @@ transformFromClause
 
 对应的 `SysCache` 缓存：
 
-```
+```c
 SysCache[RELOID]
 SysCache[RELNAMENSP]
 ```
 
-2 `parserOpenTable` 执行逻辑
-
-1. 获取 `relid` (`RangeVar`->`relid`)
-
-   1. 由于 `RelCache` 不支持字符串查找，内核首先访问 `SysCache`（具体为 `RELNAMENSP` 缓存）
-   1. 利用 `RangeVar` 提供的表名和 Schema 信息进行匹配，获取该表的唯一身份 id：`relid`
-
-1. 查找表结构 (`relid`->`Relation`)
-
-   1. 拿到 `relid` 后，内核转而访问 `RelCache`
-   1. 通过 `relid` 这一唯一键检索 `RelationIdCache` 哈希表
+### 解析表名
 
 `RangeVar` --> `relid` --> `Relation`
 
@@ -241,30 +229,23 @@ RangeVarGetRelidExtended
 - `syscache.c`: 逻辑索引缓存管理层
 - `catcache.c`: 底层元组缓存实现
 
-### 系统表缓存 `SysCache`
+### 构建名称空间
 
-![](assets/SysCache.png)
+`buildNSItemFromTupleDesc`
 
-> https://cloud.tencent.com/developer/article/2000765?from_column=20421&from=20421
-
-## 添加名称空间 `buildNSItemFromTupleDesc`
-
-为什么 PG 需要“名称空间” (NSItem)？
-
-### 两种别名方式
+别名形式
 
 1. `select a as x, b as y from tb;`
-
-1. `select x, y, c from tb as t(x, y);`（仅 PG 支持）
+2. `select x, y, c from tb as t(x, y);`（仅 PG 支持）
 
 在 PostgreSQL 中，这两种方式分别对应 **“投影别名”** 和 **“数据源别名”**。
 
-| 方式           | 语法示例             | 生效阶段            | 核心作用                     |
-| -------------- | -------------------- | ------------------- | ---------------------------- |
-| **投影别名**   | `select a AS x ...`  | **输出层** (Output) | **修饰性**：重命名输出列     |
+| 形式        | 语法示例                 | 生效阶段             | 核心作用             |
+| --------- | -------------------- | ---------------- | ---------------- |
+| **投影别名**  | `select a AS x ...`  | **输出层** (Output) | **修饰性**：重命名输出列   |
 | **数据源别名** | `FROM tb AS t(x, y)` | **输入层** (Input)  | **结构性**：重定义表结构标识 |
 
-### 为什么需要数据源别名?
+为什么需要数据源别名?
 
 1. 解决“无名数据”的定义问题
 
@@ -282,9 +263,9 @@ select x, y, c  from tb as t(x, y) where x < 3;
 
 `buildRelationAliases` 合并用户定义的别名和原列名形成完整的别名结构 `Alias` 保存到 RTE 的 `eref` 字段
 
-![500](assets/NamespaceItem.png)
+![300](assets/NamespaceItem.png)
 
-## 分析列名 `select a, b`
+## 解析投影
 
 `qry->targetList = transformTargetList`
 
@@ -309,9 +290,9 @@ transformTargetList /* parser/parse_target.c */
 		makeTargetEntry /* creates a TargetEntry node */
 ```
 
-## 分析过滤条件 `where a = 2`
+## 解析过滤条件
 
-`qual = transformWhereClause`
+`where a = 2`  ---> `qual = transformWhereClause`
 
 操作符元数据查询，`pg_operator` 元数据中重点关注
 
@@ -328,7 +309,7 @@ select * from pg_type where oid = 23;
 - `oprright`: 右操作符类型oid
 - `oprcode`: 操作符的函数实现
 
-语义分析过程
+解析表达式
 
 ```cpp
 transformWhereClause

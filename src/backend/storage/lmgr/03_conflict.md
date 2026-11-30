@@ -9,7 +9,7 @@ select * from tb;
 alter table tb add c int;
 ```
 
-```text
+```c
 exec_simple_query
     PortalRun | PortalRunMulti | PortalRunUtility | ProcessUtility
         standard_ProcessUtility | ProcessUtilitySlow
