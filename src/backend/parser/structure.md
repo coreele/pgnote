@@ -1,15 +1,13 @@
-# Parser
+# Structure
 
-相关函数: `pg_parse_query`
-
-核心结构
+## Grammer
 
 `RawStmt`: container for any one statement's raw parse tree
 
-```cpp
-stmtmulti /* list */
+```c
+stmtmulti         /* list */
 	toplevel_stmt /* aka: RawStmt */
-		Stmt /* regular SQL statement: START TRANSACTION; */
+		Stmt      /* regular SQL statement: START TRANSACTION; */
 			SelectStmt
 			InsertStmt
 			DeleteStmt
@@ -19,7 +17,8 @@ stmtmulti /* list */
 		TransactionStmtLegacy /* Legacy transaction statement (BEGIN) for PG compatibility */
 ```
 
-```cpp
+```c
+/* container for any one statement's raw parse tree */
 typedef struct RawStmt
 {
 	pg_node_attr(no_query_jumble)
@@ -31,13 +30,22 @@ typedef struct RawStmt
 } RawStmt;
 ```
 
-`SelectStmt`
+## Bison
 
-```cpp
+```sql
+select a from tb;
+select all a, b from tb;
+select a, b from tb where a = 2;
+select from tb;
+```
+
+ SQL ----------> `gram.y(bison) `----------> `struct SelectStmt`
+
+```c
 SelectStmt
 	select_no_parens
 		simple_select
-			SELECT opt_all_clause opt_target_list
+			SELECT opt_all_clause opt_target_list // opt_tartget_list is optional!!!
 			into_clause from_clause where_clause
 			group_clause having_clause window_clause
 				{
@@ -53,6 +61,8 @@ SelectStmt
 					$$ = (Node *) n;
 				}
 ```
+
+## SelectStmt
 
 ```cpp
 typedef struct SelectStmt
@@ -87,34 +97,3 @@ typedef struct SelectStmt
 	struct SelectStmt *rarg;	/* right child */
 } SelectStmt;
 ```
-
-`select a, b from tb where a = 2;` ----------> `gram.y(bison) `----------> `struct SelectStmt`
-
-```cpp
-simple_select
-	SELECT opt_all_clause opt_target_list /* optional */
-	into_clause from_clause where_clause
-	group_clause having_clause window_clause
-		{
-			SelectStmt *n = makeNode(SelectStmt);
-			n->targetList = $3;
-			n->intoClause = $4;
-			n->fromClause = $5;
-			n->whereClause = $6;
-			n->groupClause = ($7)->list;
-			n->groupDistinct = ($7)->distinct;
-			n->havingClause = $8;
-			n->windowClause = $9;
-			$$ = (Node *) n;
-		}
-```
-
-> NB: opt_tartget_list is optional!!!
-
-```sql
-select a from tb;
-select all a, b from tb;
-select from tb;
-```
-
-涉及的其他子句：`from_clause`, `opt_target_list`, `where_clause`, ...

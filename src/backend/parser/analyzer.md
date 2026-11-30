@@ -2,17 +2,12 @@
 
 ## Overview
 
-### 语义分析任务
-
 语义分析: 将以 `RawStmt` 节点为根的原始解析树(Parse Tree)，转换为 Query 节点树
 
 1. 相关函数: `parse_analyze_fixedparams`
+2. 核心流程: `RawStmt/parsetree` ----> `parse analysis（analyze.c）` + `ParseState` ----> `Query`
 
-1. 核心流程
-
-`RawStmt/parsetree` ----> `parse analysis（analyze.c）` + `ParseState` ----> `Query`
-
-3. 关键结构：
+## Structure
 
 - `ParseState`: 语义分析的工作上下文（working context），转换 `ParseTree` 为 `Query` 结构的**临时结构**，生成 `Query` 后丢弃
 
@@ -31,7 +26,7 @@ struct ParseState
 };
 ```
 
-- `Query`
+- `Query`: 语义分析的**产物**，一棵可交给优化器的查询树；携带命令类型、`rtable`、`targetList` 等已解析信息，贯穿后续规划与执行
 
 ```cpp
 typedef struct Query
@@ -55,11 +50,9 @@ typedef struct Query
 } Query;
 ```
 
----
+### Select
 
-### 查询分类
-
-`transformStmt` 处理三种不同查询 `select`(`select into` 会被视为 `create table as`，在 `transformOptionalselectInto` 中处理)
+`transformStmt` 处理三种不同 `select`(`select into` 会被视为 `create table as`，在 `transformOptionalselectInto` 中处理)
 
 ```cpp
 exec_simple_query - pg_analyze_and_rewrite_fixedparams - pg_analyze_and_rewrite_fixedparams
@@ -71,25 +64,10 @@ exec_simple_query - pg_analyze_and_rewrite_fixedparams - pg_analyze_and_rewrite_
 ```
 
 ```sql
-DROP TABLE IF EXISTS tb;
-CREATE TABLE tb  AS select n AS a, n * 10 AS b, n * 100 AS c FROM generate_series(1, 5) AS n;
+drop table if exists tb;
+create table tb  as select n AS a, n * 10 AS b, n * 100 AS c FROM generate_series(1, 5) AS n;
 select a, b FROM tb where a = 2;
 ```
-
-### 对象层级关系
-
-| 层级         | 中文名称        | 核心作用                           | 唯一标识        | 关联系统表     |
-| ------------ | --------------- | ---------------------------------- | --------------- | -------------- |
-| Database     | 数据库          | 最高级隔离单元（独立的系统表集合） | `OID`           | `pg_database`  |
-| Schema       | 模式 / 名称空间 | 数据库内的逻辑隔离单元             | `OID`           | `pg_namespace` |
-| **Relation** | 关系            | 模式内的核心对象（表/索引/视图等） | `OID`           | `pg_class`     |
-| Column       | 字段            | 关系内的最小数据单元               | `OID`+`attrnum` | `pg_attribute` |
-
-参考文档：
-
-- https://postgres-internals.cn/docs/chapter01/
-- https://www.interdb.jp/pg/pgsql01/02.html
-- [download pdAdmin 4](https://www.pgadmin.org/download/)
 
 ### 查询分析总体流程
 
@@ -109,36 +87,42 @@ transformselectStmt
 	/* ... */
 ```
 
-## 分析表名 `from tb`
+## `transformFromClause`
 
-函数: `transformFromClause(pstate, stmt->fromClause);` + `transformFromClauseItem`
-任务: Process the FROM clause and add items to the query's range table, joinlist, and namespace.
+### 对象层级关系
+
+| 层级           | 中文名称      | 核心作用               | 唯一标识            | 关联系统表          |
+| ------------ | --------- | ------------------ | --------------- | -------------- |
+| Database     | 数据库       | 最高级隔离单元（独立的系统表集合）  | `OID`           | `pg_database`  |
+| Schema       | 模式 / 名称空间 | 数据库内的逻辑隔离单元        | `OID`           | `pg_namespace` |
+| **Relation** | 关系        | 模式内的核心对象（表/索引/视图等） | `OID`           | `pg_class`     |
+| Column       | 字段        | 关系内的最小数据单元         | `OID`+`attrnum` | `pg_attribute` |
 
 ### 表的多种抽象形式
 
 1. 文本标识: `tb --- Identifier —— RangeVar`
-1. 语法分析: `RangeVar --- selectStmt::fromClause`
-1. 语义分析: `RangeTableEntry --- ParseState::p_rtable --- Query::p_rtable`
-1. 名称空间: `NamespaceItem --- ParseState::p_namespace`
-1. 优化结构: `RelOptInfo`: TODO
-1. 关系缓存: `Relation ---- relation_open()`
-1. 持久数据: `pg_class` + `pg_attribute`, `pg_attrdef`, `pg_index`, `pg_constraint`, `pg_rewrite`, ...
+2. 语法分析: `RangeVar --- selectStmt::fromClause`
+3. 语义分析: `RangeTableEntry --- ParseState::p_rtable --- Query::p_rtable`
+4. 名称空间: `NamespaceItem --- ParseState::p_namespace`
+5. 优化结构: `RelOptInfo --- PlannerInfo::simple_rel_array`
+6. 关系缓存: `Relation ---- relation_open()`
+7. 持久数据: `pg_class` + `pg_attribute`, `pg_attrdef`, `pg_index`, `pg_constraint`, `pg_rewrite`, ...
 
 ```text
 SQL: FROM tb
-   ↓
-RangeVar       —— 名字
-   ↓
-RangeTblEntry  —— 语义对象（作用域）
-   ↓
-Var            —— 列绑定（编号）
-   ↓
-RelOptInfo     —— 优化对象（代价）
-   ↓
-Relation       —— 物理对象（存储）
+  ↓
+RangeVar      : 名字
+  ↓
+RangeTblEntry : 语义对象（作用域）
+  ↓
+Var           : 列绑定（编号）
+  ↓
+RelOptInfo    : 优化对象（代价）
+  ↓
+Relation      : 物理对象（存储）
 ```
 
-`Query`查询树中的关键抽象: `Range Table`(范围清单) : A range table is a List of `RangeTblEntry` nodes.
+`Query` 查询树中的关键抽象: `Range Table`: A range table is a List of `RangeTblEntry` nodes.
 
 ```cpp
 typedef struct Query
@@ -171,16 +155,16 @@ transformFromClause
 		transformTableEntry
 			addRangeTableEntry
 				RangeVar -> parserOpenTable() -> Relation
-					/* build RTE */
+				/* build RTE */
 				pstate->p_rtable = lappend(pstate->p_rtable, rte);
 				buildNSItemFromTupleDesc
 ```
 
-- 通过语法分析得到的表名称被封装在 `RangeVar` 变量中
-- `parserOpenTable`语义分析的重要任务: 访问元数据检索`Relation`
-- 将 `relid` 添加到 `RangeTblEntry` 中并构建名称空间`Item`以供后续分析列
+1. 通过语法分析得到的表名称被封装在 `RangeVar` 变量中
+2. `parserOpenTable`: 访问元数据检索 `Relation`
+3. 将 `relid` 添加到 `RangeTblEntry` 并构建名称空间 `Item` 以供后续分析列
 
-### 检索表结构`Relation`
+### 检索表结构 `Relation`
 
 `parserOpenTable` 如何根据 `RangeVar`(表名) 找到 `Relation` 结构？
 
@@ -190,7 +174,7 @@ transformFromClause
 
 - 本质：表的句柄，以动态哈希表存储 `RelationData` (重型对象)
 - 内容：封装元组描述、锁信息及存储状态，是内核操作表的物理入口
-- 约束：底层物理检索仅支持 `relid` 唯一键【无法直接通过`RangeVar`检索】
+- 约束：底层物理检索仅支持 `relid` 唯一键【无法直接通过 `RangeVar` 检索】
 
 `SysCache` (系统元组缓存)
 
@@ -198,14 +182,14 @@ transformFromClause
 - 封装：`CatCTup`，封装了来自基表的完整元组（Heap Tuple）
 - 优势：无需“回表”。一旦命中，直接返回指向内存副本的指针，性能比索引扫描快数十倍
 
-`pg_class`上的索引：
+`pg_class` 上的索引：
 
 ```sql
 "pg_class_oid_index" PRIMARY KEY, btree (oid)
 "pg_class_relname_nsp_index" UNIQUE CONSTRAINT, btree (relname, relnamespace)
 ```
 
-对应的`SysCache`缓存：
+对应的 `SysCache` 缓存：
 
 ```
 SysCache[RELOID]
@@ -214,7 +198,7 @@ SysCache[RELNAMENSP]
 
 2 `parserOpenTable` 执行逻辑
 
-1. 获取`relid` (`RangeVar`->`relid`)
+1. 获取 `relid` (`RangeVar`->`relid`)
 
    1. 由于 `RelCache` 不支持字符串查找，内核首先访问 `SysCache`（具体为 `RELNAMENSP` 缓存）
    1. 利用 `RangeVar` 提供的表名和 Schema 信息进行匹配，获取该表的唯一身份 id：`relid`
