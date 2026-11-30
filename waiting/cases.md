@@ -23,7 +23,7 @@
 | `Index Only Scan`    | 覆盖索引+VM   | 无需访问堆表，直接从索引提取所有列   | 查询列全在索引中、VM 可确认可见性             |
 | `Partial Index Scan` | 部分索引      | 仅遍历索引的部分数据，减少索引 IO  | 查询条件与部分索引创建条件匹配                |
 | `Bitmap Index Scan`  | 索引        | 先收集所有匹配位置生成位图，不访问堆表 | 匹配行数中等、需多索引合并                  |
-| `Bitmap Heap Scan`   | 堆表+位图     | 批量访问堆表，重校验条件和可见性    | 配套`Bitmap Index Scan`，批量处理中等行数 |
+| `Bitmap Heap Scan`   | 堆表+位图     | 批量访问堆表，重校验条件和可见性    | 配套 `Bitmap Index Scan`，批量处理中等行数 |
 | `Tid Scan`           | 行 ctid    | 直接定位物理位置，无需索引       | 调试场景、已知行的 ctid                 |
 | `Function Scan`      | 表函数       | 扫描函数返回的表类型结果集       | 调用内置/自定义表函数                    |
 | `Values Scan`        | VALUES 子句 | 扫描临时值列表，作为虚拟表       | 查询/连接 VALUES 生成的临时数据           |

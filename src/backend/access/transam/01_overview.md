@@ -52,7 +52,7 @@ insert into tb(id, account) values (1, 100);
 
 解决方法:
 
-1. 使用RR隔离级别`BEGIN ISOLATION LEVEL REPEATABLE READ;`
+1. 使用RR隔离级别 `BEGIN ISOLATION LEVEL REPEATABLE READ;`
 1. 使用行级锁 `select * from accounts for update;`
 1. 使用原子更新 `update accounts set balance = balance + 50 where id = 1;`
 
