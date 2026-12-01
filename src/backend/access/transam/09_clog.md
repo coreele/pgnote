@@ -81,7 +81,7 @@ Hint 为性能优化；权威状态仍以 CLOG（含恢复后的 CLOG）为准�
 1. 先将子事务标记为 `subcommitted`
 2. 再将顶级事务及整树标记为 `committed`
 
-子事务中止时通常立即标记为 `aborted`。`subcommitted` 在读路径上窗口极短；跨页提交协议的细节见 [README: pg_xact](./00_readme.md)。
+子事务中止时通常立即标记为 `aborted`。`subcommitted` 在读路径上窗口极短；跨页提交协议的细节见 [README: pg_xact](./README.md)。
 
 父子 XID 关系保存在 `pg_subtrans`，不属于 CLOG。
 

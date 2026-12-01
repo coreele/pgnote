@@ -330,13 +330,3 @@ transformWhereClause
 
 qry->jointree = makeFromExpr(pstate->p_joinlist, qual);
 ```
-
-<!--
-
-## 查询重写
-
-1. 相关函数: `pg_rewrite_query`
-
-2. 核心结构：`Query`
-
--->

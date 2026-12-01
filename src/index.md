@@ -7,7 +7,7 @@
 - 本文档大部分内容以用例和源码调用栈为主，配套讲解视频：[大象db: PG 源码解析](https://space.bilibili.com/306901642)
 - assets 目录下包含原始绘图文件，建议使用 Obsidian 打开（需安装 Excalidraw 插件）
 
-## 参考资料
+## 参考文档
 
 - [The Internals of PostgreSQL](https://www.interdb.jp/pg/index.html)
 - [PostgreSQL Source Code](https://github.com/postgres/postgres)

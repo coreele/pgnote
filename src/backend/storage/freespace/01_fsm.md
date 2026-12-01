@@ -8,7 +8,7 @@
 - 不存精确字节数，以便 map 小、可树形搜索。
 - Heap 与多数索引（hash 除外）有 FSM。
 
-源码：`src/backend/storage/freespace/`（`freespace.c`、`fsmpage.c`、[README](./00_readme.md)）。
+源码：`src/backend/storage/freespace/`（`freespace.c`、`fsmpage.c`、[README](./README.md)）。
 
 ---
 
