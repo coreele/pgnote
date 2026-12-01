@@ -50,7 +50,7 @@ PortalRun /* Run a portal's query or queries */
     MarkPortalActive
         portal->status = PORTAL_ACTIVE;
     PortalRunSelect
-        ExecutorRun - tandard_ExecutorRun - ExecutePlan
+        ExecutorRun | tandard_ExecutorRun | ExecutePlan
          /* It accepts the query descriptor from the traffic cop and executes the query plan */
     portal->status = PORTAL_READY;
 
@@ -94,15 +94,15 @@ for (;;)
 ## `ExecProcNode`
 
 ```cpp
-ExecProcNode - ExecSeqScan
-	ExecScan - ExecScanFetch - SeqNext // executor module
+ExecProcNode | ExecSeqScan
+	ExecScan | ExecScanFetch | SeqNext // executor module
 		/* Access + Storage*/
-		table_scan_getnextslot - heap_getnextslot - heapgettup_pagemode
+		table_scan_getnextslot | heap_getnextslot | heapgettup_pagemode
 			heapgetpage
 				ReadBufferExtended | ReadBuffer_common
 				LockBuffer(buffer, BUFFER_LOCK_SHARE);
 
-				BufferGetPage - BufferGetBlock
+				BufferGetPage | BufferGetBlock
 					return (Block) (BufferBlocks + ((Size) (buffer - 1)) * BLCKSZ);
 
 				for (lineoff = FirstOffsetNumber; lineoff <= lines; lineoff++)
@@ -112,7 +112,7 @@ ExecProcNode - ExecSeqScan
 						return (Item) (((char *) page) + ItemIdGetOffset(itemId));
 
 					// True if heap tuple satisfies a time qual
-					HeapTupleSatisfiesVisibility - HeapTupleSatisfiesMVCC
+					HeapTupleSatisfiesVisibility | HeapTupleSatisfiesMVCC
 					HeapCheckForSerializableConflictOut
 					scan->rs_vistuples[ntup++] = lineoff;
 

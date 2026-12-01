@@ -22,7 +22,7 @@ pg_plan_queries
 /* execute */
 PortalStart
     ExecutorStart
-PortalRun - PortalRunSelect
+PortalRun | PortalRunSelect
     ExecutorRun
 PortalDrop
 	ExecutorFinish
@@ -40,7 +40,7 @@ pg_parse_query // Parse by Bison(gram.y), support multi queries
 /* 2. Analyze & Rewrite */
 pg_analyze_and_rewrite_fixedparams // analyze and rewrite RawStmt, RawStmt -> Query
 	query = parse_analyze_fixedparams // Perform parse analysis. RawStmt -> Query
-		transformTopLevelStmt - transformOptionalSelectInto - transformStmt
+		transformTopLevelStmt | transformOptionalSelectInto | transformStmt
 			transformSelectStmt
 				Query	   *qry = makeNode(Query);
 				transform***Clause
@@ -49,7 +49,7 @@ pg_analyze_and_rewrite_fixedparams // analyze and rewrite RawStmt, RawStmt -> Qu
 
 /* 3. Plan */
 pg_plan_queries // querytree_list -> plantree_list(PlannedStmt), plan just for dml(select, insert, update, delete, merge)
-	pg_plan_query - planner - standard_planner - subquery_planner
+	pg_plan_query | planner | standard_planner | subquery_planner
 		/* primary planning entry point (may recurse for subqueries) */
 		root = subquery_planner(glob, parse, NULL, false, tuple_fraction);
 		/* Select best Path and turn it into a Plan */
@@ -67,14 +67,14 @@ PortalStart // Prepare a portal for execution. params, strategy, queryDesc
 	portal->queryDesc = queryDesc;
 	portal->status = PORTAL_READY;
 PortalSetResultFormat
-PortalRun - PortalRunSelect
+PortalRun | PortalRunSelect
 
 	/* 5. Executor */
-	ExecutorRun - tandard_ExecutorRun - ExecutePlan // Processes the query plan until retrieved 'numberTuples' tuples
-		ExecProcNode - ExecSeqScan
-			ExecScan - ExecScanFetch - SeqNext // executor module
+	ExecutorRun | tandard_ExecutorRun | ExecutePlan // Processes the query plan until retrieved 'numberTuples' tuples
+		ExecProcNode | ExecSeqScan
+			ExecScan | ExecScanFetch | SeqNext // executor module
 				/* Access + Storage*/
-				table_scan_getnextslot - heap_getnextslot - heapgettup_pagemode
+				table_scan_getnextslot | heap_getnextslot | heapgettup_pagemode
 					heapgetpage
 						ReadBufferExtended
 							ReadBuffer_common
@@ -85,7 +85,7 @@ PortalRun - PortalRunSelect
 
 						LockBuffer(buffer, BUFFER_LOCK_SHARE);
 
-						BufferGetPage - BufferGetBlock
+						BufferGetPage | BufferGetBlock
 							return (Block) (BufferBlocks + ((Size) (buffer - 1)) * BLCKSZ);
 						for (lineoff = FirstOffsetNumber; lineoff <= lines; lineoff++)
 							PageGetItemId // Returns an item identifier of a page.
@@ -94,7 +94,7 @@ PortalRun - PortalRunSelect
 								return (Item) (((char *) page) + ItemIdGetOffset(itemId));
 
 							// True if heap tuple satisfies a time qual
-							HeapTupleSatisfiesVisibility - HeapTupleSatisfiesMVCC
+							HeapTupleSatisfiesVisibility | HeapTupleSatisfiesMVCC
 
 							HeapCheckForSerializableConflictOut
 

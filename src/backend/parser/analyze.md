@@ -50,17 +50,17 @@ typedef struct Query
 } Query;
 ```
 
-### Transform
+## Transform
 
 `transformStmt` 处理三种不同 `select`(`select into` 会被视为 `create table as`，在 `transformOptionalselectInto` 中处理)
 
 ```cpp
-exec_simple_query - pg_analyze_and_rewrite_fixedparams - pg_analyze_and_rewrite_fixedparams
-	transformTopLevelStmt - transformOptionalselectInto
+exec_simple_query | pg_analyze_and_rewrite_fixedparams | pg_analyze_and_rewrite_fixedparams
+	transformTopLevelStmt | transformOptionalselectInto
 		transformStmt
-			| transformValuesClause      /* values (1, 2); */
-			| transformselectStmt        /* select a, b from tb; */
-			| transformSetOperationStmt  /* select a, b from tb union values (1, 2);*/
+			|   transformValuesClause      /* values (1, 2); */
+			|   transformselectStmt        /* select a, b from tb; */
+			|   transformSetOperationStmt  /* select a, b from tb union values (1, 2);*/
 ```
 
 ```sql
@@ -68,8 +68,6 @@ drop table if exists tb;
 create table tb  as select n AS a, n * 10 AS b, n * 100 AS c FROM generate_series(1, 5) AS n;
 select a, b FROM tb where a = 2;
 ```
-
-### Call Stack
 
 `transformselectStmt`
 
@@ -87,42 +85,19 @@ transformselectStmt
 	/* ... */
 ```
 
-## RTEKind
-
-### 对象层级关系
-
-| 层级           | 中文名称      | 核心作用               | 唯一标识            | 关联系统表          |
-| ------------ | --------- | ------------------ | --------------- | -------------- |
-| Database     | 数据库       | 最高级隔离单元（独立的系统表集合）  | `OID`           | `pg_database`  |
-| Schema       | 模式 / 名称空间 | 数据库内的逻辑隔离单元        | `OID`           | `pg_namespace` |
-| **Relation** | 关系        | 模式内的核心对象（表/索引/视图等） | `OID`           | `pg_class`     |
-| Column       | 字段        | 关系内的最小数据单元         | `OID`+`attrnum` | `pg_attribute` |
-
-### 表的多种抽象形式
-
-1. 文本标识: `tb --- Identifier —— RangeVar`
-2. 语法分析: `RangeVar --- selectStmt::fromClause`
-3. 语义分析: `RangeTableEntry --- ParseState::p_rtable --- Query::p_rtable`
-4. 名称空间: `NamespaceItem --- ParseState::p_namespace`
-5. 优化结构: `RelOptInfo --- PlannerInfo::simple_rel_array`
-6. 关系缓存: `Relation ---- relation_open()`
-7. 持久数据: `pg_class` + `pg_attribute`, `pg_attrdef`, `pg_index`, `pg_constraint`, `pg_rewrite`, ...
-
-```text
-SQL           : FROM tb
-  ↓
-RangeVar      : 名字
-  ↓
-RangeTblEntry : 语义对象（作用域）
-  ↓
-Var           : 列绑定（编号）
-  ↓
-RelOptInfo    : 优化对象（代价）
-  ↓
-Relation      : 物理对象（存储）
-```
-
 ## Range Table
+
+| 形态            | 阶段     | 说明          | 生成点 → 挂载点                                    |
+| --------------- | -------- | ------------- | -------------------------------------------------- |
+| `tb`            | 文本     | 名字          | SQL 字面量                                         |
+| `RangeVar`      | 语法     | 解析树表引用  | `gram.y`: `makeRangeVar` → `SelectStmt.fromClause` |
+| `RangeTblEntry` | 语义     | 作用域表条目  | `addRangeTableEntry` → `p_rtable` / `Query.rtable` |
+| `NamespaceItem` | 名称空间 | 可解析列来源  | `buildNSItemFromTupleDesc` → `p_namespace`         |
+| `Var`           | 列绑定   | 列→RTE+属性号 | `makeVar` → `targetList` / `qual` …                |
+| `RelOptInfo`    | 优化     | 代价与路径    | `build_simple_rel` → `simple_rel_array`            |
+| `Relation`      | 缓存     | 运行时描述符  | `relation_open` → RelCache                         |
+| `pg_class` 等   | 持久     | 目录元数据    | DDL / bootstrap → 系统目录                         |
+
 
 ```cpp
 typedef struct Query
