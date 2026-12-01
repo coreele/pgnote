@@ -34,17 +34,17 @@ PostgreSQL 默认表访问方法。上层只认 Table AM；本目录把 scan / D
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **heapam_handler.c**    | 把堆 AM 接到 `tableam`：实现 `TableAmRoutine`。上层不直接绑 `heap_*`。                                                                                 |
 | **heapam.c**            | scan / fetch / insert / update / delete，以及行锁、XLOG、HOT、与 FSM/VM 协作。真正改表的主路径。                                                       |
-| **heapam_visibility.c** | MVCC 可见性：`HeapTupleSatisfies*`，安全时写 hint bit。scan、更新冲突、VACUUM 判死元组都靠它。见 [MVCC Visibility](../transam/08_mvcc_visibility.md)。 |
+| **heapam_visibility.c** | MVCC 可见性：`HeapTupleSatisfies*`，安全时写 hint bit。scan、更新冲突、VACUUM 判死元组都靠它。见 [MVCC Visibility](../transam/mvcc_visibility.md)。 |
 | **heapam_xlog.c**       | 堆 WAL 的 redo。                                                                                                                                       |
-| **hio.c**               | 堆页 I/O：`RelationGetBufferForTuple` 找空位，`RelationPutHeapTuple` 写入；协作 [FSM](../../storage/freespace/01_fsm.md)，必要时清 VM。                |
+| **hio.c**               | 堆页 I/O：`RelationGetBufferForTuple` 找空位，`RelationPutHeapTuple` 写入；协作 [FSM](../../storage/freespace/fsm.md)，必要时清 VM。                |
 | **heaptoast.c**         | 元组太大则压缩/外置到 toast 表；删除时回收。insert/update 路径由 `heapam.c` 调用。                                                                     |
-| **pruneheap.c**         | 页内剪枝与 [HOT](./02_hot.md)：回收死元组、改 redirect/dead/unused。见 [Page Prune](./03_prune.md)；普通访问也可 `heap_page_prune_opt`。               |
-| **visibilitymap.c**     | 每堆页 2 bit（all-visible / all-frozen）。VACUUM 置位以便跳页；DML 破坏「全可见」时清位。见 [VM](06_vm.md)。                                         |
-| **vacuumlazy.c**        | 并发 VACUUM：扫堆 → 收死 TID → 清索引 → 再清堆页 → 更新 VM / 截断。见 [Lazy VACUUM](05_vacuumlazy.md)。                                              |
+| **pruneheap.c**         | 页内剪枝与 [HOT](./hot.md)：回收死元组、改 redirect/dead/unused。见 [Page Prune](./prune.md)；普通访问也可 `heap_page_prune_opt`。               |
+| **visibilitymap.c**     | 每堆页 2 bit（all-visible / all-frozen）。VACUUM 置位以便跳页；DML 破坏「全可见」时清位。见 [VM](vm.md)。                                         |
+| **vacuumlazy.c**        | 并发 VACUUM：扫堆 → 收死 TID → 清索引 → 再清堆页 → 更新 VM / 截断。见 [Lazy VACUUM](vacuumlazy.md)。                                              |
 | **rewriteheap.c**       | CLUSTER / 整表改写：在新堆重写元组，修正 update 链的 ctid。                                                                                            |
 | **syncscan.c**          | 多个 seqscan 扫同一表时尽量共用 I/O。                                                                                                                  |
 
-行锁协议见 [Tuple Lock](./00_README.tuplock.md)；页布局见 [Page Layout](../../storage/page/01_page_layout.md)。
+行锁协议见 [Tuple Lock](./README.tuplock.md)；页布局见 [Page Layout](../../storage/page/page_layout.md)。
 
 ## 3. 典型调用链
 
@@ -55,7 +55,7 @@ PostgreSQL 默认表访问方法。上层只认 Table AM；本目录把 scan / D
 `handler` insert/update/delete → `heapam`（必要时 `heaptoast`）→ `hio` 选页写入 → 同一临界区清 VM → 可能 `heap_page_prune_opt`
 
 **VACUUM：**  
-`vacuumlazy` → `heapam_visibility` 判死活 → `pruneheap` 回收页空间 → 清索引死指针 → `visibilitymap_set` 标记可跳过页。见 [Lazy VACUUM](05_vacuumlazy.md) 与 [Freeze](04_freeze.md)。
+`vacuumlazy` → `heapam_visibility` 判死活 → `pruneheap` 回收页空间 → 清索引死指针 → `visibilitymap_set` 标记可跳过页。见 [Lazy VACUUM](vacuumlazy.md) 与 [Freeze](freeze.md)。
 
 **CLUSTER / 表改写：**  
 `handler` → `rewriteheap`（保可见性与 ctid 链）→ 底层仍走堆写入路径

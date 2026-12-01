@@ -13,7 +13,7 @@
 - 解法：slot 钉住最小保留位点；timeline + `*.history` 描述分支与父子关系，恢复/复制按历史拼路径。
 - 边界：本稿讲 **What**（语义与字段）；slot 失效策略细节、级联复制、failover slot 同步（如 `pg_sync_replication_slots`）不展开。
 
-接上一课：[Streaming Replication & Log Decoding](./01_streaming_replication.md) 里「为何常和 slot 一起」「升主」在此落地。
+接上一课：[Streaming Replication & Log Decoding](./streaming_replication.md) 里「为何常和 slot 一起」「升主」在此落地。
 
 ---
 
@@ -152,9 +152,9 @@ drop / 失效  →  释放保留；max_slot_wal_keep_size 等可令槽 invalid
 
 | 机制 | 角色 |
 | ---- | ---- |
-| [Crash redo](../access/transam/15_crash_recovery_redo.md) | 本地、通常单 timeline、有终点 |
-| [Base backup](../access/transam/16_base_backup.md) | 文件起点；`backup_label` 含 start 点（含 timeline 语境） |
-| [Streaming](./01_streaming_replication.md) | 持续喂 WAL；物理槽降低「段已删」概率 |
+| [Crash redo](../access/transam/crash_recovery_redo.md) | 本地、通常单 timeline、有终点 |
+| [Base backup](../access/transam/base_backup.md) | 文件起点；`backup_label` 含 start 点（含 timeline 语境） |
+| [Streaming](./streaming_replication.md) | 持续喂 WAL；物理槽降低「段已删」概率 |
 | Slot | 主库侧保留契约 |
 | Timeline | 升主 / PITR 后的历史坐标系 |
 

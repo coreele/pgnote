@@ -13,7 +13,7 @@
 
 `t_infomask` 上的 `HEAP_UPDATED`（`0x2000`）表示「这是 UPDATE 产生的新版本」，HOT / cold 都有。
 
-源码：`heapam.c`（`heap_update`）、`htup_details.h`。页内缩短链、回收死版本见 [Page Prune](./03_prune.md)。
+源码：`heapam.c`（`heap_update`）、`htup_details.h`。页内缩短链、回收死版本见 [Page Prune](./prune.md)。
 
 ```sql
 DROP TABLE IF EXISTS tb;
@@ -59,7 +59,7 @@ HOT 把「索引列没变」收成**单页**约束：整条链共享一个索引
 
 ## 4. 链与 prune
 
-HOT 决定**索引只钉 root**；prune 负责把链缩短、把死 root 变成 `LP_REDIRECT`。后者的触发、hint、与 VACUUM 分工见 [Page Prune](./03_prune.md)。
+HOT 决定**索引只钉 root**；prune 负责把链缩短、把死 root 变成 `LP_REDIRECT`。后者的触发、hint、与 VACUUM 分工见 [Page Prune](./prune.md)。
 
 ```text
 Index -> lp[1]
@@ -99,7 +99,7 @@ ExecModifyTable | ExecUpdate
 
 HOT 时打标志、写 `pd_prune_xid`（`PageSetPrunable`），给后续页内回收留 hint；非 HOT 才插索引。
 
-**Prune：** `heap_page_prune_opt` / `heap_page_prune` 如何缩短这条链、何时真正动手，见 [Page Prune](./03_prune.md)。
+**Prune：** `heap_page_prune_opt` / `heap_page_prune` 如何缩短这条链、何时真正动手，见 [Page Prune](./prune.md)。
 
 ---
 
@@ -107,7 +107,7 @@ HOT 时打标志、写 `pd_prune_xid`（`PageSetPrunable`），给后续页内�
 
 - 设计：`src/backend/access/heap/README.HOT`
 - 判定与打标：`heap_update`（`heapam.c`）
-- 剪枝：[Page Prune](./03_prune.md)（`pruneheap.c`）
+- 剪枝：[Page Prune](./prune.md)（`pruneheap.c`）
 - 标志：`HEAP_HOT_UPDATED` / `HEAP_ONLY_TUPLE`（`htup_details.h`，`infomask2`）
 - 索引插入：`ExecInsertIndexTuples`（非 HOT）
 - WAL：`log_heap_update`（HOT 与 cold 不同 flags）
@@ -117,5 +117,5 @@ HOT 时打标志、写 `pd_prune_xid`（`PageSetPrunable`），给后续页内�
 ## 7. 小结
 
 1. HOT = 同页 + 索引列 bitwise 不变 → 不插索引；旧版 `HOT_UPDATED`，新版 `HEAP_ONLY`。
-2. 索引始终指向 root；prune 把死 root 变成 `LP_REDIRECT`，从而能收回元组体且索引仍有效（细节见 [Page Prune](./03_prune.md)）。
+2. 索引始终指向 root；prune 把死 root 变成 `LP_REDIRECT`，从而能收回元组体且索引仍有效（细节见 [Page Prune](./prune.md)）。
 3. 没空间或改了索引列 → cold update，必须新索引项；VACUUM 才能回收带索引的死 lp。

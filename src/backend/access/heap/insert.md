@@ -132,7 +132,7 @@ finish_xact_command
 
 ## Hint Bits
 
-依赖扩展: [`pageinspect`](../../../tools/01_pageinspect.md): 用于直接查看页面和元组信息
+依赖扩展: [`pageinspect`](../../../tools/pageinspect.md): 用于直接查看页面和元组信息
 
 ```sql
 drop table if exists tb;

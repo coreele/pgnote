@@ -1,0 +1,5 @@
+# Page Layout
+
+![](../assets/page_layout.png)
+
+页内字段与 `pageinspect` 观测见 [pageinspect](../../../tools/pageinspect.md)；校验和语义见 [README](./README.md)。

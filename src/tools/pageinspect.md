@@ -1,6 +1,6 @@
 # pageinspect
 
-观测堆/索引页二进制布局的 contrib 工具。页结构示意见 [Page Layout](../backend/storage/page/01_page_layout.md)。
+观测堆/索引页二进制布局的 contrib 工具。页结构示意见 [Page Layout](../backend/storage/page/page_layout.md)。
 
 ## table and page
 

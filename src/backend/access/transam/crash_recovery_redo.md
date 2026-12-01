@@ -92,13 +92,13 @@ RmgrTable[rmid].rm_redo(record)
   if NEEDS_REDO: apply incremental change; PageSetLSN; MarkBufferDirty
 ```
 
-资源管理器按记录类型分发：`RM_HEAP_ID` → heap redo，`RM_BTREE_ID` → btree redo，checkpoint / clog / 等各有入口。一条 WAL 一个 atomic action，与 [Mini-Transaction](./12_mini_transaction.md) 一致。
+资源管理器按记录类型分发：`RM_HEAP_ID` → heap redo，`RM_BTREE_ID` → btree redo，checkpoint / clog / 等各有入口。一条 WAL 一个 atomic action，与 [Mini-Transaction](./mini_transaction.md) 一致。
 
 ---
 
 ## 6. 单页：何时跳过、何时套增量、何时整页覆盖
 
-`XLogReadBufferForRedoExtended`（与 [Full Page Writes](./13_full_page_writes.md)、[LSN](./11_xlogrecptr_lsn.md) 对照）：
+`XLogReadBufferForRedoExtended`（与 [Full Page Writes](./full_page_writes.md)、[LSN](./xlogrecptr_lsn.md) 对照）：
 
 | 返回             | 条件                                    | 行为                         |
 | ---------------- | --------------------------------------- | ---------------------------- |

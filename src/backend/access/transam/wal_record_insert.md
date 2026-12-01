@@ -147,7 +147,7 @@ XLogRecordAssemble(RmgrId rmid, uint8 info, ...)
 +--------------------+
 ```
 
-是否附带 FPI、以及 BufData 是否省略，见 [Full Page Writes](./13_full_page_writes.md)。
+是否附带 FPI、以及 BufData 是否省略，见 [Full Page Writes](./full_page_writes.md)。
 
 ---
 

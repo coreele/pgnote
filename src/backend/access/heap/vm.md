@@ -17,7 +17,7 @@ lazy_scan_skip
 
 - 只服务 **heap**（及 toast / matview 等堆关系）；**索引没有 VM**。
 - 保守：bit **置 1 ⇒ 条件成立**；bit **为 0 ⇒ 不知道**（可能已经全可见，只是还没扫到）。
-- `all-frozen` 只能在已经 `all-visible` 时置位；冻结流程见 [Freeze](./04_freeze.md)。
+- `all-frozen` 只能在已经 `all-visible` 时置位；冻结流程见 [Freeze](./freeze.md)。
 
 ## 2. 一致性
 

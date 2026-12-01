@@ -65,7 +65,7 @@ recptr = XLogInsert(...);
 PageSetLSN(page, recptr);
 ```
 
-`pageinspect` 里 `page_header.lsn` 应与对应 Heap WAL 记录的 `lsn` 一致（见 [pageinspect](../../../tools/01_pageinspect.md)、[insert](../heap/insert.md) 实验）。
+`pageinspect` 里 `page_header.lsn` 应与对应 Heap WAL 记录的 `lsn` 一致（见 [pageinspect](../../../tools/pageinspect.md)、[insert](../heap/insert.md) 实验）。
 
 ### 4.3 系统级 LSN 指针
 
@@ -86,7 +86,7 @@ Insert LSN  ≥  Write LSN  ≥  Flush LSN
 
 `COMMIT` 时 `XLogFlush(commit_lsn)` 推进 **Flush**，保证已提交事务的 WAL 可崩溃恢复。
 
-`RedoRecPtr`（`CheckPoint.redo`）：最近一次 checkpoint **开始时**记下的「下一条可用 LSN」；崩溃恢复从此重放。也是 FPW 里 `page_lsn <= RedoRecPtr` 的参照点（见 [Full Page Writes](./13_full_page_writes.md)）。
+`RedoRecPtr`（`CheckPoint.redo`）：最近一次 checkpoint **开始时**记下的「下一条可用 LSN」；崩溃恢复从此重放。也是 FPW 里 `page_lsn <= RedoRecPtr` 的参照点（见 [Full Page Writes](./full_page_writes.md)）。
 
 ---
 

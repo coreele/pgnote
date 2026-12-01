@@ -135,7 +135,7 @@ ExecVacuum | vacuum /* vacuum relations or all releated tables */
 
 ## 7. freeze
 
-元组冻结见 [Freeze](./04_freeze.md)。
+元组冻结见 [Freeze](./freeze.md)。
 
 ```c
 heap_prepare_freeze_tuple

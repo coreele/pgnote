@@ -1,34 +1,81 @@
-**资源所有者（Resource Owners）相关说明**
+src/backend/utils/resowner/README
 
-## 概述
+Notes About Resource Owners
+===========================
 
-ResourceOwner 对象是一个旨在简化查询相关资源（如缓冲区引脚 buffer pins 和表锁）管理的概念。这些资源需要以可靠的方式进行跟踪，以确保即使查询因错误而失败，也能在查询结束时释放它们。与其期望整个执行器拥有无懈可击的数据结构，我们将此类资源的跟踪工作局部化到一个单独的模块中。
+ResourceOwner objects are a concept invented to simplify management of
+query-related resources, such as buffer pins and table locks.  These
+resources need to be tracked in a reliable way to ensure that they will
+be released at query end, even if the query fails due to an error.
+Rather than expecting the entire executor to have bulletproof data
+structures, we localize the tracking of such resources into a single
+module.
 
-ResourceOwner API 的设计借鉴了我们的 MemoryContext API，后者在防止内存泄漏方面已被证明非常灵活且成功。特别是，我们允许 ResourceOwner 拥有子 ResourceOwner 对象，从而形成资源所有者的“森林”结构；释放父 ResourceOwner 时，会同时作用于其所有直接和间接子对象。
+The design of the ResourceOwner API is modeled on our MemoryContext API,
+which has proven very flexible and successful in preventing memory leaks.
+In particular we allow ResourceOwners to have child ResourceOwner objects
+so that there can be forests of the things; releasing a parent
+ResourceOwner acts on all its direct and indirect children as well.
 
-（虽然将 ResourceOwners 和 MemoryContexts 统一为单一对象类型颇具诱惑力，但由于它们的使用模式存在显著差异，这样做可能并无实际帮助。）
+(It is tempting to consider unifying ResourceOwners and MemoryContexts
+into a single object type, but their usage patterns are sufficiently
+different that this is probably not really a helpful thing to do.)
 
-我们会为每个事务或子事务创建一个 ResourceOwner，也为每个 Portal 创建一个。在 Portal 执行期间，全局变量 `CurrentResourceOwner` 指向该 Portal 的 ResourceOwner。这使得 `ReadBuffer` 和 `LockAcquire` 等操作能够将所获取资源的所有权记录在该 ResourceOwner 对象中。
+We create a ResourceOwner for each transaction or subtransaction as
+well as one for each Portal.  During execution of a Portal, the global
+variable CurrentResourceOwner points to the Portal's ResourceOwner.
+This causes operations such as ReadBuffer and LockAcquire to record
+ownership of the acquired resources in that ResourceOwner object.
 
-当 Portal 关闭时，任何剩余的资源（通常仅是锁）将移交给当前事务负责。这在实现上表现为将 Portal 的 ResourceOwner 设为当前事务 ResourceOwner 的子对象。`resowner.c` 会在释放子对象时自动将资源转移给父对象。同样，子事务的 ResourceOwner 也是其直接父事务的子对象。
+When a Portal is closed, any remaining resources (typically only locks)
+become the responsibility of the current transaction.  This is represented
+by making the Portal's ResourceOwner a child of the current transaction's
+ResourceOwner.  resowner.c automatically transfers the resources to the
+parent object when releasing the child.  Similarly, subtransaction
+ResourceOwners are children of their immediate parent.
 
-我们需要事务相关的 ResourceOwner 以及 Portal 相关的 ResourceOwner，因为事务可能会在没有关联 Portal 存在的情况下发起需要资源的操作（例如查询解析）。
+We need transaction-related ResourceOwners as well as Portal-related ones
+because transactions may initiate operations that require resources (such
+as query parsing) when no associated Portal exists yet.
 
-## API 概览
 
-ResourceOwner 的基本操作包括：
+API Overview
+------------
 
-- **创建**一个 ResourceOwner
-- 将某些资源与 ResourceOwner **关联**或**解除关联**
-- **释放**（Release）ResourceOwner 的资产（释放所有拥有的资源，但不释放 owner 对象本身）
-- **删除**（Delete）一个 ResourceOwner（包括子 owner 对象）；在此之前必须已释放所有资源
+The basic operations on a ResourceOwner are:
 
-此 API 直接支持 `src/backend/utils/resowner/resowner.c` 中 `ResourceOwnerData` 结构体定义所列出的资源类型。其他对象可以通过在其内部记录所属 ResourceOwner 的地址来与 ResourceOwner 关联。API 提供了钩子机制，允许其他模块在 ResourceOwner 释放期间介入，以便扫描各自的数据结构并找到需要删除的对象。
+* create a ResourceOwner
 
-**锁的特殊处理**：
+* associate or deassociate some resource with a ResourceOwner
 
-**锁**的处理方式较为特殊，因为在非错误情况下，即使锁最初是由子事务或 Portal 获取的，也应持有至事务结束。因此，如果 `isCommit` 为真，对子 ResourceOwner 执行“释放”操作时，会将锁的所有权**转移**给父对象，而不是真正释放锁。
+* release a ResourceOwner's assets (free all owned resources, but not the
+  owner object itself)
 
-只要处于事务内部，全局变量 `CurrentResourceOwner` 就指示当前获取的资源应归属于哪个资源所有者。需要注意的是，当事务之外（或处于失败的事务中）时，`CurrentResourceOwner` 为 NULL。在这种情况下，获取具有 Query 生命周期的资源是无效的。
+* delete a ResourceOwner (including child owner objects); all resources
+  must have been released beforehand
 
-当取消缓冲区引脚（unpinning a buffer）、释放锁或缓存引用时，`CurrentResourceOwner` 必须指向与获取该缓冲区、锁或缓存引用时相同的那个资源所有者。虽然通过额外的簿记工作可以放宽这一限制，但目前看来并无此必要。
+This API directly supports the resource types listed in the definition of
+ResourceOwnerData struct in src/backend/utils/resowner/resowner.c.
+Other objects can be associated with a ResourceOwner by recording the address
+of the owning ResourceOwner in such an object.  There is an API for other
+modules to get control during ResourceOwner release, so that they can scan
+their own data structures to find the objects that need to be deleted.
+
+Locks are handled specially because in non-error situations a lock should
+be held until end of transaction, even if it was originally taken by a
+subtransaction or portal.  Therefore, the "release" operation on a child
+ResourceOwner transfers lock ownership to the parent instead of actually
+releasing the lock, if isCommit is true.
+
+Whenever we are inside a transaction, the global variable
+CurrentResourceOwner shows which resource owner should be assigned
+ownership of acquired resources.  Note however that CurrentResourceOwner
+is NULL when not inside any transaction (or when inside a failed
+transaction).  In this case it is not valid to acquire query-lifespan
+resources.
+
+When unpinning a buffer or releasing a lock or cache reference,
+CurrentResourceOwner must point to the same resource owner that was current
+when the buffer, lock, or cache reference was acquired.  It would be possible
+to relax this restriction given additional bookkeeping effort, but at present
+there seems no need.

@@ -45,7 +45,7 @@ CLOG 不是 undo log：它不保存旧行镜像，仅记录事务结局。未提
 
 ## 4. 提交路径中的位置
 
-参见 [Process](./02_process.md) 中的 COMMIT 流程：
+参见 [Process](./process.md) 中的 COMMIT 流程：
 
 1. 事务执行期间，堆/索引修改及其 WAL 已按多次 MTR 写入。
 2. COMMIT 写入 commit 记录；是否立即 `XLogFlush` 由 `synchronous_commit` 决定。
@@ -91,9 +91,9 @@ Hint 为性能优化；权威状态仍以 CLOG（含恢复后的 CLOG）为准�
 
 | 模块 | 关系 |
 | ---- | ---- |
-| [XID](./05_xid.md) | 分配事务标识；CLOG 按标识存储提交状态 |
-| [Snapshot](./07_mvcc_snapshot.md) / [Visibility](./08_mvcc_visibility.md) | 结合 DidCommit/DidAbort 与快照判定可见性 |
-| [MTR](./12_mini_transaction.md) | 物理原子性由单条 WAL 保证；逻辑提交结果由 top XID 的 CLOG 状态决定 |
-| [Crash redo](./15_crash_recovery_redo.md) | 使数据页与已 flush 的 WAL 一致；对外可见性仍取决于 CLOG |
+| [XID](./xid.md) | 分配事务标识；CLOG 按标识存储提交状态 |
+| [Snapshot](./mvcc_snapshot.md) / [Visibility](./mvcc_visibility.md) | 结合 DidCommit/DidAbort 与快照判定可见性 |
+| [MTR](./mini_transaction.md) | 物理原子性由单条 WAL 保证；逻辑提交结果由 top XID 的 CLOG 状态决定 |
+| [Crash redo](./crash_recovery_redo.md) | 使数据页与已 flush 的 WAL 一致；对外可见性仍取决于 CLOG |
 
 组提交、CLOG 截断以及与 freeze / wraparound 的交界，见 XID wraparound 与 VACUUM 相关笔记。

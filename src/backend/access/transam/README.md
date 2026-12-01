@@ -1,55 +1,64 @@
 src/backend/access/transam/README
 
-# 事务系统
+The Transaction System
+======================
 
-PostgreSQL 的事务系统是一个三层系统。底层实现低级事务和子事务，其上构建主循环的控制代码，进而实现用户可见的事务和保存点。
+PostgreSQL's transaction system is a three-layer system.  The bottom layer
+implements low-level transactions and subtransactions, on top of which rests
+the mainloop's control code, which in turn implements user-visible
+transactions and savepoints.
 
-中间层代码在 postgres.c 中被调用，在每个查询处理前后，或在检测到错误后调用：
+The middle layer of code is called by postgres.c before and after the
+processing of each query, or after detecting an error:
 
-```
-	StartTransactionCommand
-	CommitTransactionCommand
-	AbortCurrentTransaction
-```
+		StartTransactionCommand
+		CommitTransactionCommand
+		AbortCurrentTransaction
 
-同时，用户可以通过发出 SQL 命令 BEGIN、COMMIT、ROLLBACK、SAVEPOINT、ROLLBACK TO 或 RELEASE 来改变系统状态。流量控制器将这些调用重定向到顶层例程：
+Meanwhile, the user can alter the system's state by issuing the SQL commands
+BEGIN, COMMIT, ROLLBACK, SAVEPOINT, ROLLBACK TO or RELEASE.  The traffic cop
+redirects these calls to the toplevel routines
 
-```
-	BeginTransactionBlock
-	EndTransactionBlock
-	UserAbortTransactionBlock
-	DefineSavepoint
-	RollbackToSavepoint
-	ReleaseSavepoint
-```
+		BeginTransactionBlock
+		EndTransactionBlock
+		UserAbortTransactionBlock
+		DefineSavepoint
+		RollbackToSavepoint
+		ReleaseSavepoint
 
-根据系统的当前状态，这些函数调用低级函数来激活真正的事务系统：
+respectively.  Depending on the current state of the system, these functions
+call low level functions to activate the real transaction system:
 
-```
-	StartTransaction
-	CommitTransaction
-	AbortTransaction
-	CleanupTransaction
-	StartSubTransaction
-	CommitSubTransaction
-	AbortSubTransaction
-	CleanupSubTransaction
-```
+		StartTransaction
+		CommitTransaction
+		AbortTransaction
+		CleanupTransaction
+		StartSubTransaction
+		CommitSubTransaction
+		AbortSubTransaction
+		CleanupSubTransaction
 
-此外，在事务内部，CommandCounterIncrement 被调用来递增命令计数器，这使得后续命令能够"看到"同一事务中先前命令的效果。注意，这在事务块内的每个查询之后由 CommitTransactionCommand 自动完成，但某些实用函数也在内部执行此操作，以允许同一实用命令中的后续操作看到某些操作（通常在系统目录中）的效果。（例如，在 DefineRelation 中，它在创建堆表之后执行，使 pg_class 行可见，以便能够锁定它。）
+Additionally, within a transaction, CommandCounterIncrement is called to
+increment the command counter, which allows future commands to "see" the
+effects of previous commands within the same transaction.  Note that this is
+done automatically by CommitTransactionCommand after each query inside a
+transaction block, but some utility functions also do it internally to allow
+some operations (usually in the system catalogs) to be seen by future
+operations in the same utility command.  (For example, in DefineRelation it is
+done after creating the heap so the pg_class row is visible, to be able to
+lock it.)
 
-例如，考虑以下用户命令序列：
 
-```
-1.      BEGIN
-2.      SELECT * FROM foo
-3.      INSERT INTO foo VALUES (...)
-4.      COMMIT
-```
+For example, consider the following sequence of user commands:
 
-在主处理循环中，这导致以下函数调用序列：
+1)		BEGIN
+2)		SELECT * FROM foo
+3)		INSERT INTO foo VALUES (...)
+4)		COMMIT
 
-```
+In the main processing loop, this results in the following function call
+sequence:
+
      /  StartTransactionCommand;
     /       StartTransaction;
 1) <    ProcessUtility;                 << BEGIN
@@ -71,306 +80,834 @@ PostgreSQL 的事务系统是一个三层系统。底层实现低级事务和子
 4) <        EndTransactionBlock;
     \   CommitTransactionCommand;
      \      CommitTransaction;
-```
 
-这个例子的重点在于展示 StartTransactionCommand 和 CommitTransactionCommand 需要具备状态感知能力——它们应该在 BeginTransactionBlock 和 EndTransactionBlock 调用之间调用 CommandCounterIncrement，而在这些调用之外则需要执行正常的启动、提交或中止处理。
+The point of this example is to demonstrate the need for
+StartTransactionCommand and CommitTransactionCommand to be state smart -- they
+should call CommandCounterIncrement between the calls to BeginTransactionBlock
+and EndTransactionBlock and outside these calls they need to do normal start,
+commit or abort processing.
 
-此外，假设 "SELECT * FROM foo" 导致了中止条件。在这种情况下会调用 AbortCurrentTransaction，事务被置于中止状态。在此状态下，除了事务终止语句或 `ROLLBACK TO <savepoint>` 命令外，任何用户输入都将被忽略。
+Furthermore, suppose the "SELECT * FROM foo" caused an abort condition. In
+this case AbortCurrentTransaction is called, and the transaction is put in
+aborted state.  In this state, any user input is ignored except for
+transaction-termination statements, or ROLLBACK TO <savepoint> commands.
 
-事务中止可以通过两种方式发生：
+Transaction aborts can occur in two ways:
 
-1. 系统因某些内部原因而中止（语法错误等）
-1. 用户输入 ROLLBACK
+1) system dies from some internal cause  (syntax error, etc)
+2) user types ROLLBACK
 
-我们必须区分它们的原因通过以下两种情况来说明：
+The reason we have to distinguish them is illustrated by the following two
+situations:
 
-```
         case 1                                  case 2
         ------                                  ------
 1) user types BEGIN                     1) user types BEGIN
 2) user does something                  2) user does something
 3) user does not like what              3) system aborts for some reason
    she sees and types ABORT                (syntax error, etc)
-```
 
-在情况 1 中，我们希望中止事务并返回到默认状态。在情况 2 中，可能会有更多属于同一事务块的命令到来；我们必须忽略这些命令，直到看到 COMMIT 或 ROLLBACK。
+In case 1, we want to abort the transaction and return to the default state.
+In case 2, there may be more commands coming our way which are part of the
+same transaction block; we have to ignore these commands until we see a COMMIT
+or ROLLBACK.
 
-内部中止由 AbortCurrentTransaction 处理，而用户中止由 UserAbortTransactionBlock 处理。两者都依赖 AbortTransaction 来完成所有实际工作。唯一的区别是 AbortTransaction 完成工作后我们进入什么状态：
+Internal aborts are handled by AbortCurrentTransaction, while user aborts are
+handled by UserAbortTransactionBlock.  Both of them rely on AbortTransaction
+to do all the real work.  The only difference is what state we enter after
+AbortTransaction does its work:
 
-- AbortCurrentTransaction 使我们处于 TBLOCK_ABORT 状态，
-- UserAbortTransactionBlock 使我们处于 TBLOCK_ABORT_END 状态
+* AbortCurrentTransaction leaves us in TBLOCK_ABORT,
+* UserAbortTransactionBlock leaves us in TBLOCK_ABORT_END
 
-低级事务中止处理分为两个阶段：
+Low-level transaction abort handling is divided in two phases:
+* AbortTransaction executes as soon as we realize the transaction has
+  failed.  It should release all shared resources (locks etc) so that we do
+  not delay other backends unnecessarily.
+* CleanupTransaction executes when we finally see a user COMMIT
+  or ROLLBACK command; it cleans things up and gets us out of the transaction
+  completely.  In particular, we mustn't destroy TopTransactionContext until
+  this point.
 
-- AbortTransaction 在我们意识到事务失败后立即执行。它应该释放所有共享资源（锁等），以免不必要地延迟其他后端进程。
-- CleanupTransaction 在我们最终看到用户 COMMIT 或 ROLLBACK 命令时执行；它清理所有内容并使我们完全退出事务。特别是，在此之前我们不能销毁 TopTransactionContext。
+Also, note that when a transaction is committed, we don't close it right away.
+Rather it's put in TBLOCK_END state, which means that when
+CommitTransactionCommand is called after the query has finished processing,
+the transaction has to be closed.  The distinction is subtle but important,
+because it means that control will leave the xact.c code with the transaction
+open, and the main loop will be able to keep processing inside the same
+transaction.  So, in a sense, transaction commit is also handled in two
+phases, the first at EndTransactionBlock and the second at
+CommitTransactionCommand (which is where CommitTransaction is actually
+called).
 
-另外，请注意，当事务提交时，我们不会立即关闭它。而是将其置于 TBLOCK_END 状态，这意味着当查询处理完成后调用 CommitTransactionCommand 时，事务必须被关闭。这种区别很微妙但很重要，因为它意味着控制权将带着打开的事务离开 xact.c 代码，主循环将能够在同一事务内继续处理。因此，从某种意义上说，事务提交也分两个阶段处理，第一个阶段在 EndTransactionBlock，第二个阶段在 CommitTransactionCommand（这里实际调用 CommitTransaction）。
+The rest of the code in xact.c are routines to support the creation and
+finishing of transactions and subtransactions.  For example, AtStart_Memory
+takes care of initializing the memory subsystem at main transaction start.
 
-xact.c 中的其余代码是支持创建和完成事务及子事务的例程。例如，AtStart_Memory 负责在主事务启动时初始化内存子系统。
 
-## 子事务处理
+Subtransaction Handling
+-----------------------
 
-子事务使用 TransactionState 结构栈来实现，每个结构都有一个指向其父事务结构的指针。当要打开新的子事务时，调用 PushTransaction，它创建一个新的 TransactionState，其父链接指向当前事务。StartSubTransaction 负责将新的 TransactionState 初始化为合理的值，并正确初始化其他子系统（AtSubStart 例程）。
+Subtransactions are implemented using a stack of TransactionState structures,
+each of which has a pointer to its parent transaction's struct.  When a new
+subtransaction is to be opened, PushTransaction is called, which creates a new
+TransactionState, with its parent link pointing to the current transaction.
+StartSubTransaction is in charge of initializing the new TransactionState to
+sane values, and properly initializing other subsystems (AtSubStart routines).
 
-当关闭子事务时，要么调用 CommitSubTransaction（如果子事务正在提交），要么调用 AbortSubTransaction 和 CleanupSubTransaction（如果正在中止）。无论哪种情况，都会调用 PopTransaction，使系统返回到父事务。
+When closing a subtransaction, either CommitSubTransaction has to be called
+(if the subtransaction is committing), or AbortSubTransaction and
+CleanupSubTransaction (if it's aborting).  In either case, PopTransaction is
+called so the system returns to the parent transaction.
 
-关于子事务处理的一个重要点是，可能需要响应单个用户命令关闭多个子事务。这是因为保存点有名称，我们允许按名称提交或回滚保存点，而不一定是最后打开的那个。此外，COMMIT 或 ROLLBACK 命令必须能够关闭整个栈。我们通过让实用命令子程序将所有状态栈条目标记为待提交或待中止来处理这个问题，然后当主循环到达 CommitTransactionCommand 时，执行实际工作。这样做的主要优点是，如果在弹出状态栈条目时出现错误，剩余的栈条目仍然显示我们需要做什么来完成收尾工作。
+One important point regarding subtransaction handling is that several may need
+to be closed in response to a single user command.  That's because savepoints
+have names, and we allow to commit or rollback a savepoint by name, which is
+not necessarily the one that was last opened.  Also a COMMIT or ROLLBACK
+command must be able to close out the entire stack.  We handle this by having
+the utility command subroutine mark all the state stack entries as commit-
+pending or abort-pending, and then when the main loop reaches
+CommitTransactionCommand, the real work is done.  The main point of doing
+things this way is that if we get an error while popping state stack entries,
+the remaining stack entries still show what we need to do to finish up.
 
-在 `ROLLBACK TO <savepoint>` 的情况下，我们中止所有直到由保存点名称标识的子事务，然后用相同的名称重新创建该子事务级别。因此，就内部而言，这是一个全新的子事务。
+In the case of ROLLBACK TO <savepoint>, we abort all the subtransactions up
+through the one identified by the savepoint name, and then re-create that
+subtransaction level with the same name.  So it's a completely new
+subtransaction as far as the internals are concerned.
 
-其他子系统允许启动"内部"子事务，由 BeginInternalSubTransaction 处理。这是为了允许实现异常处理，例如在 PL/pgSQL 中。ReleaseCurrentSubTransaction 和 RollbackAndReleaseCurrentSubTransaction 允许子系统关闭所述子事务。这与保存点/释放路径的主要区别在于，我们在每个子程序中立即执行完整的状态转换，而不是将一些工作推迟到 CommitTransactionCommand。另一个区别是，当没有建立显式事务块时，允许 BeginInternalSubTransaction，而 DefineSavepoint 则不允许。
+Other subsystems are allowed to start "internal" subtransactions, which are
+handled by BeginInternalSubTransaction.  This is to allow implementing
+exception handling, e.g. in PL/pgSQL.  ReleaseCurrentSubTransaction and
+RollbackAndReleaseCurrentSubTransaction allows the subsystem to close said
+subtransactions.  The main difference between this and the savepoint/release
+path is that we execute the complete state transition immediately in each
+subroutine, rather than deferring some work until CommitTransactionCommand.
+Another difference is that BeginInternalSubTransaction is allowed when no
+explicit transaction block has been established, while DefineSavepoint is not.
 
-## 事务和子事务编号
 
-事务和子事务只有在首次执行需要 XID 的操作时才会被分配永久 XID——通常是插入/更新/删除元组，尽管还有其他一些地方需要分配 XID。如果子事务需要 XID，我们总是先为其父事务分配一个。这保持了子事务的 XID 晚于其父事务的不变性，这在许多地方都有假设。
+Transaction and Subtransaction Numbering
+----------------------------------------
 
-获取 XID 锁并将其输入 pg_subtrans 和 PGPROC 的辅助操作在分配时完成。
+Transactions and subtransactions are assigned permanent XIDs only when/if
+they first do something that requires one --- typically, insert/update/delete
+a tuple, though there are a few other places that need an XID assigned.
+If a subtransaction requires an XID, we always first assign one to its
+parent.  This maintains the invariant that child transactions have XIDs later
+than their parents, which is assumed in a number of places.
 
-没有 XID 的事务仍需要出于各种目的进行标识，特别是持有锁。为此，我们为每个顶级事务分配一个"虚拟事务 ID"或 VXID。VXID 由两个字段组成：backendID 和后端本地计数器；这种安排允许在事务启动时分配新的 VXID，而不会对共享内存产生任何争用。为了确保 VXID 在后端退出后不会过早重用，我们在后端退出时将最后一个本地计数器值存储到共享内存中，并在后端启动时从同一 backendID 槽的前一个值初始化它。所有这些计数器在共享内存重新初始化时都会回到零，但这没关系，因为 VXID 永远不会出现在磁盘上的任何地方。
+The subsidiary actions of obtaining a lock on the XID and entering it into
+pg_subtrans and PGPROC are done at the time it is assigned.
 
-在内部，后端需要一种方法来标识子事务，无论它们是否有 XID；但这种需求仅在父顶级事务持续期间存在。因此，我们有 SubTransactionId，它有点像 CommandId，由一个计数器生成，我们在每个顶级事务开始时重置该计数器。顶级事务本身的 SubTransactionId 为 1，子事务的 ID 为 2 及以上。（零保留给 InvalidSubTransactionId。）注意，子事务没有自己的 VXID；它们使用父顶级事务的 VXID。
+A transaction that has no XID still needs to be identified for various
+purposes, notably holding locks.  For this purpose we assign a "virtual
+transaction ID" or VXID to each top-level transaction.  VXIDs are formed from
+two fields, the backendID and a backend-local counter; this arrangement allows
+assignment of a new VXID at transaction start without any contention for
+shared memory.  To ensure that a VXID isn't re-used too soon after backend
+exit, we store the last local counter value into shared memory at backend
+exit, and initialize it from the previous value for the same backendID slot
+at backend start.  All these counters go back to zero at shared memory
+re-initialization, but that's OK because VXIDs never appear anywhere on-disk.
 
-## 事务开始、事务结束和快照的互锁
+Internally, a backend needs a way to identify subtransactions whether or not
+they have XIDs; but this need only lasts as long as the parent top transaction
+endures.  Therefore, we have SubTransactionId, which is somewhat like
+CommandId in that it's generated from a counter that we reset at the start of
+each top transaction.  The top-level transaction itself has SubTransactionId 1,
+and subtransactions have IDs 2 and up.  (Zero is reserved for
+InvalidSubTransactionId.)  Note that subtransactions do not have their
+own VXIDs; they use the parent top transaction's VXID.
 
-我们努力最小化在频繁的开始/结束事务和获取快照活动中涉及的开销和锁争用。不幸的是，我们必须对此进行一些互锁，因为我们必须确保事务提交顺序的一致性。例如，假设事务 A 中的 UPDATE 被事务 B 先前对同一行的更新阻塞，而事务 B 正在提交，同时事务 C 获取快照。事务 A 可以在 B 释放其锁后立即完成并提交。如果事务 C 的 GetSnapshotData 看到事务 B 仍在运行，那么它最好也看到事务 A 仍在运行，否则它将能够看到两个元组版本——一个被事务 B 删除，一个被事务 A 插入。这不好的另一个原因是 C 会在（由 A 插入的行中）看到 B 的早期更改，而 C 在数据库的其他地方看不到 B 的任何更改是不一致的。
 
-正式地说，正确性要求是"如果快照 A 认为事务 X 已提交，并且事务 X 的任何快照认为事务 Y 已提交，那么快照 A 必须认为事务 Y 已提交"。
+Interlocking Transaction Begin, Transaction End, and Snapshots
+--------------------------------------------------------------
 
-我们实际强制执行的是提交和回滚与快照获取的严格序列化：在获取快照时，我们不允许任何事务退出正在运行的事务集。（这条规则比一致性所需的更强，但相对容易执行，并且有助于下面解释的其他一些问题。）其实现方式是 GetSnapshotData 以共享模式获取 ProcArrayLock（以便多个后端可以并行获取快照），但 ProcArrayEndTransaction 必须在事务结束时（提交或中止）清除 ProcGlobal->xids[] 条目时以独占模式获取 ProcArrayLock。（为了减少上下文切换，当多个事务几乎同时提交时，我们让一个后端获取 ProcArrayLock 并一次性清除多个进程的 XID。）
+We try hard to minimize the amount of overhead and lock contention involved
+in the frequent activities of beginning/ending a transaction and taking a
+snapshot.  Unfortunately, we must have some interlocking for this, because
+we must ensure consistency about the commit order of transactions.
+For example, suppose an UPDATE in xact A is blocked by xact B's prior
+update of the same row, and xact B is doing commit while xact C gets a
+snapshot.  Xact A can complete and commit as soon as B releases its locks.
+If xact C's GetSnapshotData sees xact B as still running, then it had
+better see xact A as still running as well, or it will be able to see two
+tuple versions - one deleted by xact B and one inserted by xact A.  Another
+reason why this would be bad is that C would see (in the row inserted by A)
+earlier changes by B, and it would be inconsistent for C not to see any
+of B's changes elsewhere in the database.
 
-ProcArrayEndTransaction 在推进共享的 latestCompletedXid 变量时也持有锁。这允许 GetSnapshotData 使用 latestCompletedXid + 1 作为其快照的 xmax：不可能有需要快照视为已完成的大于或等于此 xid 值的事务。
+Formally, the correctness requirement is "if a snapshot A considers
+transaction X as committed, and any of transaction X's snapshots considered
+transaction Y as committed, then snapshot A must consider transaction Y as
+committed".
 
-简而言之，规则是在我们获取 latestCompletedXid 和我们完成构建快照之间的时间内，任何事务都不能退出当前运行的事务集。但是，此限制仅适用于具有 XID 的事务——只读事务可以在不获取 ProcArrayLock 的情况下结束，因为它们不影响其他人的快照或 latestCompletedXid。
+What we actually enforce is strict serialization of commits and rollbacks
+with snapshot-taking: we do not allow any transaction to exit the set of
+running transactions while a snapshot is being taken.  (This rule is
+stronger than necessary for consistency, but is relatively simple to
+enforce, and it assists with some other issues as explained below.)  The
+implementation of this is that GetSnapshotData takes the ProcArrayLock in
+shared mode (so that multiple backends can take snapshots in parallel),
+but ProcArrayEndTransaction must take the ProcArrayLock in exclusive mode
+while clearing the ProcGlobal->xids[] entry at transaction end (either
+commit or abort). (To reduce context switching, when multiple transactions
+commit nearly simultaneously, we have one backend take ProcArrayLock and
+clear the XIDs of multiple processes at once.)
 
-事务启动本身与这些考虑没有任何互锁，因为我们不再在事务启动时立即分配 XID。但是当我们决定分配 XID 时，GetNewTransactionId 必须在释放 XidGenLock 之前将新 XID 存储到共享 ProcArray 中。这确保所有小于或等于 latestCompletedXid 的顶级 XID 要么存在于 ProcArray 中，要么不再运行。（此保证不适用于子事务 XID，因为 subxid 数组中可能没有足够的空间容纳它们；相反，我们保证它们存在或设置了溢出标志。）如果后端在将其 XID 存储到 ProcGlobal->xids[] 之前释放了 XidGenLock，那么另一个后端可能会分配并提交一个更晚的 XID，导致 latestCompletedXid 超过第一个后端的 XID，而该值尚未在 ProcArray 中可见。这将破坏 ComputeXidHorizons，如下文所述。
+ProcArrayEndTransaction also holds the lock while advancing the shared
+latestCompletedXid variable.  This allows GetSnapshotData to use
+latestCompletedXid + 1 as xmax for its snapshot: there can be no
+transaction >= this xid value that the snapshot needs to consider as
+completed.
 
-我们允许 GetNewTransactionId 在不获取 ProcArrayLock 的情况下将 XID 存储到 ProcGlobal->xids[]（或 subxid 数组）中。这曾经对于避免死锁是必要的；虽然情况已不再如此，但它仍然有利于性能。因此，我们依赖于 XID 的获取/存储是原子的，否则其他后端可能会看到部分设置的 XID。这也意味着 ProcArray xid 字段的读取者必须小心只获取一次值，而不是假设他们可以多次读取它并每次都得到相同的答案。（在执行此操作时使用 volatile 限定的指针，以确保 C 编译器完全按照您的指示执行。）
+In short, then, the rule is that no transaction may exit the set of
+currently-running transactions between the time we fetch latestCompletedXid
+and the time we finish building our snapshot.  However, this restriction
+only applies to transactions that have an XID --- read-only transactions
+can end without acquiring ProcArrayLock, since they don't affect anyone
+else's snapshot nor latestCompletedXid.
 
-使用共享 ProcArray 的另一个重要活动是 ComputeXidHorizons，它必须确定系统范围内任何活动 MVCC 快照的最旧 xmin 的下界。每个单独的后端在 MyProc->xmin 中公布其自身快照的最小 xmin，如果当前没有活动快照（例如，如果在事务之间或尚未为新事务设置快照），则为零。ComputeXidHorizons 取有效 xmin 字段的最小值。它只对 ProcArrayLock 持有共享锁，这意味着与其他并发执行 GetSnapshotData 的后端存在潜在的竞态条件：我们必须确保即将设置其 xmin 的并发后端计算的 xmin 不小于 ComputeXidHorizons 确定的值。我们通过将所有活动 XID 与有效 xmin 一起包含在 MIN() 计算中来确保这一点。事务不能在未获取独占 ProcArrayLock 的情况下退出的规则确保共享 ProcArrayLock 的并发持有者将计算相同的当前活动 XID 最小值：在我们持有共享 ProcArrayLock 时，没有事务，特别是最老的事务，可以退出。因此，ComputeXidHorizons 对最小活动 XID 的看法将与任何并发 GetSnapshotData 相同，因此它不会产生高估。如果根本没有活动事务，ComputeXidHorizons 使用 latestCompletedXid + 1，这是并发或后续 GetSnapshotData 调用可能计算的 xmin 的下界。（我们知道不会有小于此值的 XID 即将出现在 ProcArray 中，因为上面讨论的 XidGenLock 互锁。）
+Transaction start, per se, doesn't have any interlocking with these
+considerations, since we no longer assign an XID immediately at transaction
+start.  But when we do decide to allocate an XID, GetNewTransactionId must
+store the new XID into the shared ProcArray before releasing XidGenLock.
+This ensures that all top-level XIDs <= latestCompletedXid are either
+present in the ProcArray, or not running anymore.  (This guarantee doesn't
+apply to subtransaction XIDs, because of the possibility that there's not
+room for them in the subxid array; instead we guarantee that they are
+present or the overflow flag is set.)  If a backend released XidGenLock
+before storing its XID into ProcGlobal->xids[], then it would be possible for
+another backend to allocate and commit a later XID, causing latestCompletedXid
+to pass the first backend's XID, before that value became visible in the
+ProcArray.  That would break ComputeXidHorizons, as discussed below.
 
-由于 GetSnapshotData 对性能至关重要，它不执行精确的 oldest-xmin 计算（直到 v14 版本之前都是这样做的）。快照的内容仅取决于其他后端的 xid，而不是它们的 xmin。由于后端的 xmin 变化比其 xid 频繁得多，让 GetSnapshotData 查看 xmin 可能导致大量不必要的缓存行乒乓效应。相反，GetSnapshotData 更新近似阈值（一个保证可以删除比它更早的已删除行，另一个确定不能删除比它更新的已删除行）。GlobalVisTest\* 使用这些阈值来做不可见性决策，必要时回退到 ComputeXidHorizons。
+We allow GetNewTransactionId to store the XID into ProcGlobal->xids[] (or the
+subxid array) without taking ProcArrayLock.  This was once necessary to
+avoid deadlock; while that is no longer the case, it's still beneficial for
+performance.  We are thereby relying on fetch/store of an XID to be atomic,
+else other backends might see a partially-set XID.  This also means that
+readers of the ProcArray xid fields must be careful to fetch a value only
+once, rather than assume they can read it multiple times and get the same
+answer each time.  (Use volatile-qualified pointers when doing this, to
+ensure that the C compiler does exactly what you tell it to.)
 
-注意，虽然可以确定两个并发执行的 GetSnapshotData 将为它们自己的快照计算相同的 xmin，但对于 ComputeXidHorizons 计算的地平线没有这样的保证。这是因为我们允许无 XID 的事务异步清除它们的 MyProc->xmin（不获取 ProcArrayLock），所以一次执行可能会看到曾经是最旧的 xmin，而另一次则不会。这没关系，因为阈值只需要是有效的下界。如上所述，我们已经假设 xid 字段的获取/存储是原子的，所以对 xmin 也做同样的假设不会带来额外风险。
+Another important activity that uses the shared ProcArray is
+ComputeXidHorizons, which must determine a lower bound for the oldest xmin
+of any active MVCC snapshot, system-wide.  Each individual backend
+advertises the smallest xmin of its own snapshots in MyProc->xmin, or zero
+if it currently has no live snapshots (eg, if it's between transactions or
+hasn't yet set a snapshot for a new transaction).  ComputeXidHorizons takes
+the MIN() of the valid xmin fields.  It does this with only shared lock on
+ProcArrayLock, which means there is a potential race condition against other
+backends doing GetSnapshotData concurrently: we must be certain that a
+concurrent backend that is about to set its xmin does not compute an xmin
+less than what ComputeXidHorizons determines.  We ensure that by including
+all the active XIDs into the MIN() calculation, along with the valid xmins.
+The rule that transactions can't exit without taking exclusive ProcArrayLock
+ensures that concurrent holders of shared ProcArrayLock will compute the
+same minimum of currently-active XIDs: no xact, in particular not the
+oldest, can exit while we hold shared ProcArrayLock.  So
+ComputeXidHorizons's view of the minimum active XID will be the same as that
+of any concurrent GetSnapshotData, and so it can't produce an overestimate.
+If there is no active transaction at all, ComputeXidHorizons uses
+latestCompletedXid + 1, which is a lower bound for the xmin that might
+be computed by concurrent or later GetSnapshotData calls.  (We know that no
+XID less than this could be about to appear in the ProcArray, because of the
+XidGenLock interlock discussed above.)
 
-## pg_xact 和 pg_subtrans
+As GetSnapshotData is performance critical, it does not perform an accurate
+oldest-xmin calculation (it used to, until v14). The contents of a snapshot
+only depend on the xids of other backends, not their xmin. As backend's xmin
+changes much more often than its xid, having GetSnapshotData look at xmins
+can lead to a lot of unnecessary cacheline ping-pong.  Instead
+GetSnapshotData updates approximate thresholds (one that guarantees that all
+deleted rows older than it can be removed, another determining that deleted
+rows newer than it can not be removed). GlobalVisTest* uses those thresholds
+to make invisibility decision, falling back to ComputeXidHorizons if
+necessary.
 
-pg_xact 和 pg_subtrans 是事务相关信息的永久（磁盘）存储。每种只有有限数量的页面保存在内存中，因此在许多情况下不需要实际从磁盘读取。但是，如果有长时间运行的事务或后端闲置且事务打开，则可能需要能够从磁盘读写这些信息。它们还允许信息在服务器重启后保持永久。
+Note that while it is certain that two concurrent executions of
+GetSnapshotData will compute the same xmin for their own snapshots, there is
+no such guarantee for the horizons computed by ComputeXidHorizons.  This is
+because we allow XID-less transactions to clear their MyProc->xmin
+asynchronously (without taking ProcArrayLock), so one execution might see
+what had been the oldest xmin, and another not.  This is OK since the
+thresholds need only be a valid lower bound.  As noted above, we are already
+assuming that fetch/store of the xid fields is atomic, so assuming it for
+xmin as well is no extra risk.
 
-pg_xact 记录每个已分配 XID 的事务的提交状态。事务可以处于进行中、已提交、已中止或"子提交"状态。最后一种状态意味着它是一个不再运行的子事务，但其父事务尚未更新其状态。没有必要将子事务的事务状态更新为子提交，所以我们可以将其推迟到主事务提交。将事务标记为子提交的主要作用是在事务状态分布在多个 clog 页面时提供原子提交协议。因此，每当事务状态分布在多个页面上时，我们必须使用两阶段提交协议：第一阶段是将子事务标记为子提交，然后我们将顶级事务及其所有子事务标记为已提交（按此顺序）。因此，未中止的子事务即使已经完成也显示为进行中，子提交状态在主事务提交期间表现为非常短暂的过渡状态。子事务中止总是在发生时立即在 clog 中标记。当事务状态全部适合单个 CLOG 页面时，我们以原子方式将它们全部标记为已提交，而不必费心中间的子提交状态。
 
-保存点使用子事务实现。子事务是事务内部的事务；其提交或中止状态不仅取决于它是否自行提交，还取决于其父事务是否提交。为了在事务中实现多个保存点，我们允许无限的事务嵌套深度，因此任何特定子事务的提交状态取决于每个祖先事务的提交状态。
+pg_xact and pg_subtrans
+-----------------------
 
-"子事务父级"（pg_subtrans）机制为每个具有 XID 的事务记录其父事务的 TransactionId。此信息在子事务被分配 XID 时立即存储。顶级事务没有父级，因此它们的 pg_subtrans 条目设置为默认值零（InvalidTransactionId）。
+pg_xact and pg_subtrans are permanent (on-disk) storage of transaction related
+information.  There is a limited number of pages of each kept in memory, so
+in many cases there is no need to actually read from disk.  However, if
+there's a long running transaction or a backend sitting idle with an open
+transaction, it may be necessary to be able to read and write this information
+from disk.  They also allow information to be permanent across server restarts.
 
-pg_subtrans 用于检查相关事务是否仍在运行——事务的主 Xid 记录在 ProcGlobal->xids[] 中，PGPROC->xid 中有副本，但由于我们允许子事务任意嵌套，我们无法将所有 Xid 放入共享内存，因此必须将它们存储在磁盘上。但是，请注意，对于每个事务，我们保留已知属于事务树的 Xid 的"缓存"，因此除非我们知道缓存已溢出，否则可以跳过查看 pg_subtrans。有关详细信息，请参阅 storage/ipc/procarray.c。
+pg_xact records the commit status for each transaction that has been assigned
+an XID.  A transaction can be in progress, committed, aborted, or
+"sub-committed".  This last state means that it's a subtransaction that's no
+longer running, but its parent has not updated its state yet.  It is not
+necessary to update a subtransaction's transaction status to subcommit, so we
+can just defer it until main transaction commit.  The main role of marking
+transactions as sub-committed is to provide an atomic commit protocol when
+transaction status is spread across multiple clog pages. As a result, whenever
+transaction status spreads across multiple pages we must use a two-phase commit
+protocol: the first phase is to mark the subtransactions as sub-committed, then
+we mark the top level transaction and all its subtransactions committed (in
+that order).  Thus, subtransactions that have not aborted appear as in-progress
+even when they have already finished, and the subcommit status appears as a
+very short transitory state during main transaction commit.  Subtransaction
+abort is always marked in clog as soon as it occurs.  When the transaction
+status all fit in a single CLOG page, we atomically mark them all as committed
+without bothering with the intermediate sub-commit state.
 
-slru.c 是 pg_xact 和 pg_subtrans 的支持机制。它为内存缓冲页面实现 LRU 策略。pg_xact 的高级例程在 transam.c 中实现，而低级函数在 clog.c 中。pg_subtrans 完全包含在 subtrans.c 中。
+Savepoints are implemented using subtransactions.  A subtransaction is a
+transaction inside a transaction; its commit or abort status is not only
+dependent on whether it committed itself, but also whether its parent
+transaction committed.  To implement multiple savepoints in a transaction we
+allow unlimited transaction nesting depth, so any particular subtransaction's
+commit state is dependent on the commit status of each and every ancestor
+transaction.
 
-## 预写日志编码
+The "subtransaction parent" (pg_subtrans) mechanism records, for each
+transaction with an XID, the TransactionId of its parent transaction.  This
+information is stored as soon as the subtransaction is assigned an XID.
+Top-level transactions do not have a parent, so they leave their pg_subtrans
+entries set to the default value of zero (InvalidTransactionId).
 
-WAL 子系统（在代码中也称为 XLOG）的存在是为了保证崩溃恢复。它还可用于提供时间点恢复，以及通过日志传送的热备复制。以下是关于其设计中不太明显方面的一些说明。
+pg_subtrans is used to check whether the transaction in question is still
+running --- the main Xid of a transaction is recorded in ProcGlobal->xids[],
+with a copy in PGPROC->xid, but since we allow arbitrary nesting of
+subtransactions, we can't fit all Xids in shared memory, so we have to store
+them on disk.  Note, however, that for each transaction we keep a "cache" of
+Xids that are known to be part of the transaction tree, so we can skip looking
+at pg_subtrans unless we know the cache has been overflowed.  See
+storage/ipc/procarray.c for the gory details.
 
-预写日志的基本假设是日志条目必须在它们描述的数据页面更改之前到达稳定存储。这确保将日志重放到末尾将使我们要达到一致状态，其中没有部分执行的事务。为了保证这一点，每个数据页面（堆或索引）都标记有影响该页面的最新 XLOG 记录的 LSN（日志序列号——实际上是一个 WAL 文件位置）。在 bufmgr 可以写出脏页之前，它必须确保 xlog 至少已刷新到页面的 LSN。这种低级交互通过不在必要时等待 XLOG I/O 来提高性能。LSN 检查仅存在于共享缓冲区管理器中，而不存在于用于临时表的本地缓冲区管理器中；因此临时表上的操作不得进行 WAL 记录。
+slru.c is the supporting mechanism for both pg_xact and pg_subtrans.  It
+implements the LRU policy for in-memory buffer pages.  The high-level routines
+for pg_xact are implemented in transam.c, while the low-level functions are in
+clog.c.  pg_subtrans is contained completely in subtrans.c.
 
-在 WAL 重放期间，我们可以检查页面的 LSN 以检测当前日志条目记录的更改是否已应用（如果页面 LSN >= 日志条目的 WAL 位置，则已应用）。
 
-通常，日志条目仅包含足够的信息来重做页面（或小页面组）上的单个增量更新。这仅在文件系统和硬件将数据页面写入实现为原子操作时才有效，这样页面永远不会处于损坏的部分写入状态。由于这在实际中往往是站不住脚的假设，我们记录额外信息以允许完全重建修改的页面。检查点后影响给定页面的第一个 WAL 记录包含整个页面的副本，我们通过恢复该页面副本来实现重放，而不是重做更新。（这比数据存储本身更可靠，因为我们可以检查 WAL 记录 CRC 的有效性。）我们可以通过注意页面的旧 LSN 是否在最后一个检查点的 WAL 末尾（RedoRecPtr）之前来检测"检查点后的第一个更改"。
+Write-Ahead Log Coding
+----------------------
 
-执行 WAL 记录操作的一般模式是：
+The WAL subsystem (also called XLOG in the code) exists to guarantee crash
+recovery.  It can also be used to provide point-in-time recovery, as well as
+hot-standby replication via log shipping.  Here are some notes about
+non-obvious aspects of its design.
 
-1. Pin 并独占锁定包含要修改的数据页面的共享缓冲区。
+A basic assumption of a write AHEAD log is that log entries must reach stable
+storage before the data-page changes they describe.  This ensures that
+replaying the log to its end will bring us to a consistent state where there
+are no partially-performed transactions.  To guarantee this, each data page
+(either heap or index) is marked with the LSN (log sequence number --- in
+practice, a WAL file location) of the latest XLOG record affecting the page.
+Before the bufmgr can write out a dirty page, it must ensure that xlog has
+been flushed to disk at least up to the page's LSN.  This low-level
+interaction improves performance by not waiting for XLOG I/O until necessary.
+The LSN check exists only in the shared-buffer manager, not in the local
+buffer manager used for temp tables; hence operations on temp tables must not
+be WAL-logged.
 
-1. START_CRIT_SECTION()（接下来三个步骤中的任何错误都必须导致 PANIC，因为共享缓冲区将包含未记录的更改，我们必须确保这些更改不会到达磁盘。显然，在开始临界区之前，您应该检查条件，例如页面上是否有足够的空闲空间。）
+During WAL replay, we can check the LSN of a page to detect whether the change
+recorded by the current log entry is already applied (it has been, if the page
+LSN is >= the log entry's WAL location).
 
-1. 将所需的更改应用于共享缓冲区。
+Usually, log entries contain just enough information to redo a single
+incremental update on a page (or small group of pages).  This will work only
+if the filesystem and hardware implement data page writes as atomic actions,
+so that a page is never left in a corrupt partly-written state.  Since that's
+often an untenable assumption in practice, we log additional information to
+allow complete reconstruction of modified pages.  The first WAL record
+affecting a given page after a checkpoint is made to contain a copy of the
+entire page, and we implement replay by restoring that page copy instead of
+redoing the update.  (This is more reliable than the data storage itself would
+be because we can check the validity of the WAL record's CRC.)  We can detect
+the "first change after checkpoint" by noting whether the page's old LSN
+precedes the end of WAL as of the last checkpoint (the RedoRecPtr).
 
-1. 使用 MarkBufferDirty() 将共享缓冲区标记为脏。（这必须在插入 WAL 记录之前发生；参见 SyncOneBuffer() 中的注释。）注意，只有当您写入 WAL 记录时，才应该使用 MarkBufferDirty() 将缓冲区标记为脏；参见下面的"编写提示"。
+The general schema for executing a WAL-logged action is
 
-1. 如果关系需要 WAL 记录，使用 XLogBeginInsert 和 XLogRegister\* 函数构建 WAL 记录，并插入它。（参见下面的"构造 WAL 记录"。）然后使用返回的 XLOG 位置更新页面的 LSN。例如：
+1. Pin and exclusive-lock the shared buffer(s) containing the data page(s)
+to be modified.
 
-   ```
-   XLogBeginInsert();
-   XLogRegisterBuffer(...)
-   XLogRegisterData(...)
-   recptr = XLogInsert(rmgr_id, info);
+2. START_CRIT_SECTION()  (Any error during the next three steps must cause a
+PANIC because the shared buffers will contain unlogged changes, which we
+have to ensure don't get to disk.  Obviously, you should check conditions
+such as whether there's enough free space on the page before you start the
+critical section.)
 
-   PageSetLSN(dp, recptr);
-   ```
+3. Apply the required changes to the shared buffer(s).
 
-1. END_CRIT_SECTION()
+4. Mark the shared buffer(s) as dirty with MarkBufferDirty().  (This must
+happen before the WAL record is inserted; see notes in SyncOneBuffer().)
+Note that marking a buffer dirty with MarkBufferDirty() should only
+happen iff you write a WAL record; see Writing Hints below.
 
-1. 解锁并取消 Pin 缓冲区。
+5. If the relation requires WAL-logging, build a WAL record using
+XLogBeginInsert and XLogRegister* functions, and insert it.  (See
+"Constructing a WAL record" below).  Then update the page's LSN using the
+returned XLOG location.  For instance,
 
-复杂更改（如多级索引插入）通常需要由一系列原子操作 WAL 记录来描述。中间状态必须是自洽的，这样如果重放在任何两个操作之间中断，系统仍然是完全功能的。例如，在 btree 索引中，页面分裂需要分配一个新页面，并在父 btree 级别插入一个新键，但由于锁定原因，这必须由两个单独的 WAL 记录反映。重放第一个记录（分配新页面并将元组移动到它）会在页面上设置一个标志，指示键尚未插入到父级。重放第二个记录会清除该标志。这个中间状态在正常操作期间永远不会被其他后端看到，因为子页面上的锁在两个操作之间保持，但如果操作在写入第二个 WAL 记录之前中断，将会看到这个状态。搜索算法像往常一样处理中间状态，但如果插入遇到设置了不完整分裂标志的页面，它将在继续之前通过将键插入父级来完成中断的分裂。
+		XLogBeginInsert();
+		XLogRegisterBuffer(...)
+		XLogRegisterData(...)
+		recptr = XLogInsert(rmgr_id, info);
 
-## 构造 WAL 记录
+		PageSetLSN(dp, recptr);
 
-WAL 记录由所有 WAL 记录类型通用的头部、记录特定数据和有关修改的数据块的信息组成。每个修改的数据块都由 ID 号标识，并且可以选择具有与该块关联的更多记录特定数据。如果 XLogInsert 决定需要获取块的完整页面映像，则与该块关联的数据不包括在内。
+6. END_CRIT_SECTION()
 
-构造 WAL 记录的 API 由五个函数组成：XLogBeginInsert、XLogRegisterBuffer、XLogRegisterData、XLogRegisterBufData 和 XLogInsert。首先，调用 XLogBeginInsert()。然后使用 XLogRegister\* 函数注册所有修改的缓冲区和重放更改所需的数据。最后，通过调用 XLogInsert() 将构造的记录插入 WAL。
+7. Unlock and unpin the buffer(s).
 
-```
-XLogBeginInsert();
+Complex changes (such as a multilevel index insertion) normally need to be
+described by a series of atomic-action WAL records.  The intermediate states
+must be self-consistent, so that if the replay is interrupted between any
+two actions, the system is fully functional.  In btree indexes, for example,
+a page split requires a new page to be allocated, and an insertion of a new
+key in the parent btree level, but for locking reasons this has to be
+reflected by two separate WAL records.  Replaying the first record, to
+allocate the new page and move tuples to it, sets a flag on the page to
+indicate that the key has not been inserted to the parent yet.  Replaying the
+second record clears the flag.  This intermediate state is never seen by
+other backends during normal operation, because the lock on the child page
+is held across the two actions, but will be seen if the operation is
+interrupted before writing the second WAL record.  The search algorithm works
+with the intermediate state as normal, but if an insertion encounters a page
+with the incomplete-split flag set, it will finish the interrupted split by
+inserting the key to the parent, before proceeding.
 
-/* 注册作为此 WAL 记录操作一部分修改的缓冲区 */
-XLogRegisterBuffer(0, lbuffer, REGBUF_STANDARD);
-XLogRegisterBuffer(1, rbuffer, REGBUF_STANDARD);
 
-/* 注册始终包含在 WAL 记录中的数据 */
-XLogRegisterData(&xlrec, SizeOfFictionalAction);
+Constructing a WAL record
+-------------------------
 
-/*
- * 注册与缓冲区关联的数据。如果获取完整页面映像，
- * 这将不包括在记录中。
- */
-XLogRegisterBufData(0, tuple->data, tuple->len);
+A WAL record consists of a header common to all WAL record types,
+record-specific data, and information about the data blocks modified.  Each
+modified data block is identified by an ID number, and can optionally have
+more record-specific data associated with the block.  If XLogInsert decides
+that a full-page image of a block needs to be taken, the data associated
+with that block is not included.
 
-/* 与缓冲区关联的更多数据 */
-XLogRegisterBufData(0, data2, len2);
+The API for constructing a WAL record consists of five functions:
+XLogBeginInsert, XLogRegisterBuffer, XLogRegisterData, XLogRegisterBufData,
+and XLogInsert.  First, call XLogBeginInsert().  Then register all the buffers
+modified, and data needed to replay the changes, using XLogRegister*
+functions.  Finally, insert the constructed record to the WAL by calling
+XLogInsert().
 
-/*
- * 好的，要包含在 WAL 记录中的所有数据和缓冲区
- * 都已注册。插入记录。
- */
-recptr = XLogInsert(RM_FOO_ID, XLOG_FOOBAR_DO_STUFF);
-```
+	XLogBeginInsert();
 
-API 函数的详细信息：
+	/* register buffers modified as part of this WAL-logged action */
+	XLogRegisterBuffer(0, lbuffer, REGBUF_STANDARD);
+	XLogRegisterBuffer(1, rbuffer, REGBUF_STANDARD);
+
+	/* register data that is always included in the WAL record */
+	XLogRegisterData(&xlrec, SizeOfFictionalAction);
+
+	/*
+	 * register data associated with a buffer. This will not be included
+	 * in the record if a full-page image is taken.
+	 */
+	XLogRegisterBufData(0, tuple->data, tuple->len);
+
+	/* more data associated with the buffer */
+	XLogRegisterBufData(0, data2, len2);
+
+	/*
+	 * Ok, all the data and buffers to include in the WAL record have
+	 * been registered. Insert the record.
+	 */
+	recptr = XLogInsert(RM_FOO_ID, XLOG_FOOBAR_DO_STUFF);
+
+Details of the API functions:
 
 void XLogBeginInsert(void)
 
-```
-必须在 XLogRegisterBuffer 和 XLogRegisterData 之前调用。
-```
+    Must be called before XLogRegisterBuffer and XLogRegisterData.
 
 void XLogResetInsertion(void)
 
-```
-从 WAL 记录构造工作区中清除任何当前注册的数据和缓冲区。这仅在您已经调用了 XLogBeginInsert()，但最终决定不插入记录时才需要。
-```
+    Clear any currently registered data and buffers from the WAL record
+    construction workspace.  This is only needed if you have already called
+    XLogBeginInsert(), but decide to not insert the record after all.
 
 void XLogEnsureRecordSpace(int max_block_id, int ndatas)
 
-```
-通常，WAL 记录构造缓冲区有以下限制：
+    Normally, the WAL record construction buffers have the following limits:
 
-* 可以使用的最高块 ID 是 4（允许五个块引用）
-* 最多 20 个注册数据块
+    * highest block ID that can be used is 4 (allowing five block references)
+    * Max 20 chunks of registered data
 
-这些默认限制足以满足大多数更改某些磁盘结构的记录类型。对于需要更多数据或需要修改更多缓冲区的罕见情况，可以通过调用 XLogEnsureRecordSpace() 来提高这些限制。XLogEnsureRecordSpace() 必须在 XLogBeginInsert() 之前调用，并且在临界区之外。
-```
+    These default limits are enough for most record types that change some
+    on-disk structures.  For the odd case that requires more data, or needs to
+    modify more buffers, these limits can be raised by calling
+    XLogEnsureRecordSpace().  XLogEnsureRecordSpace() must be called before
+    XLogBeginInsert(), and outside a critical section.
 
 void XLogRegisterBuffer(uint8 block_id, Buffer buf, uint8 flags);
 
-```
-XLogRegisterBuffer 向 WAL 记录添加有关数据块的信息。block_id 是一个任意数字，用于在重做例程中标识此页面引用。重做时重新找到页面所需的信息——relfilelocator、fork 和块号——都包含在 WAL 记录中。
+    XLogRegisterBuffer adds information about a data block to the WAL record.
+    block_id is an arbitrary number used to identify this page reference in
+    the redo routine.  The information needed to re-find the page at redo -
+    relfilelocator, fork, and block number - are included in the WAL record.
 
-如果这是自上次检查点以来对缓冲区的第一次修改，XLogInsert 将自动包含页面内容的完整副本。使用 XLogRegisterBuffer 注册操作修改的每个缓冲区以避免撕裂页面危险非常重要。
+    XLogInsert will automatically include a full copy of the page contents, if
+    this is the first modification of the buffer since the last checkpoint.
+    It is important to register every buffer modified by the action with
+    XLogRegisterBuffer, to avoid torn-page hazards.
 
-标志控制何时以及如何将缓冲区内容包含在 WAL 记录中。通常，仅当页面自上次检查点以来未被修改，并且仅当 full_page_writes=on 或正在进行在线备份时，才获取完整页面映像。REGBUF_FORCE_IMAGE 标志可用于强制始终包含完整页面映像；这对于重写大部分页面的操作很有用，因此跟踪细节不值得。对于不需要防止撕裂页面的罕见情况，可以使用 REGBUF_NO_IMAGE 标志来抑制获取完整页面映像。REGBUF_WILL_INIT 也抑制完整页面映像，但重做例程必须从头开始重新生成页面，而不查看旧页面内容。重新初始化页面像完整页面映像一样防止撕裂页面危险。
+    The flags control when and how the buffer contents are included in the
+    WAL record.  Normally, a full-page image is taken only if the page has not
+    been modified since the last checkpoint, and only if full_page_writes=on
+    or an online backup is in progress.  The REGBUF_FORCE_IMAGE flag can be
+    used to force a full-page image to always be included; that is useful
+    e.g. for an operation that rewrites most of the page, so that tracking the
+    details is not worth it.  For the rare case where it is not necessary to
+    protect from torn pages, REGBUF_NO_IMAGE flag can be used to suppress
+    full page image from being taken.  REGBUF_WILL_INIT also suppresses a full
+    page image, but the redo routine must re-generate the page from scratch,
+    without looking at the old page contents.  Re-initializing the page
+    protects from torn page hazards like a full page image does.
 
-REGBUF_STANDARD 标志可以与其他标志一起指定，以指示页面遵循标准页面布局。它导致 pd_lower 和 pd_upper 之间的区域从映像中排除，减少 WAL 量。
+    The REGBUF_STANDARD flag can be specified together with the other flags to
+    indicate that the page follows the standard page layout.  It causes the
+    area between pd_lower and pd_upper to be left out from the image, reducing
+    WAL volume.
 
-如果给出 REGBUF_KEEP_DATA 标志，则即使获取完整页面映像，使用 XLogRegisterBufData() 注册的每个缓冲区数据也包含在 WAL 记录中。
-```
+    If the REGBUF_KEEP_DATA flag is given, any per-buffer data registered with
+    XLogRegisterBufData() is included in the WAL record even if a full-page
+    image is taken.
 
-void XLogRegisterData(char \*data, int len);
+void XLogRegisterData(char *data, int len);
 
-```
-XLogRegisterData 用于在 WAL 记录中包含任意数据。如果多次调用 XLogRegisterData()，数据会被追加，并将作为一个连续块提供给重做例程。
-```
+    XLogRegisterData is used to include arbitrary data in the WAL record.  If
+    XLogRegisterData() is called multiple times, the data are appended, and
+    will be made available to the redo routine as one contiguous chunk.
 
-void XLogRegisterBufData(uint8 block_id, char \*data, int len);
+void XLogRegisterBufData(uint8 block_id, char *data, int len);
 
-```
-XLogRegisterBufData 用于包含与之前使用 XLogRegisterBuffer() 注册的特定缓冲区关联的数据。如果使用相同的块 ID 多次调用 XLogRegisterBufData()，数据会被追加，并将作为一个连续块提供给重做例程。
+    XLogRegisterBufData is used to include data associated with a particular
+    buffer that was registered earlier with XLogRegisterBuffer().  If
+    XLogRegisterBufData() is called multiple times with the same block ID, the
+    data are appended, and will be made available to the redo routine as one
+    contiguous chunk.
 
-如果在插入时获取缓冲区的完整页面映像，则数据不包括在 WAL 记录中，除非使用 REGBUF_KEEP_DATA 标志。
-```
+    If a full-page image of the buffer is taken at insertion, the data is not
+    included in the WAL record, unless the REGBUF_KEEP_DATA flag is used.
 
-## 编写 REDO 例程
 
-REDO 例程使用 WAL 记录中包含的数据和页面引用来重建页面的新状态。可以使用 xlogreader.c/h 中的记录解码函数和宏从记录中提取数据。
+Writing a REDO routine
+----------------------
 
-当重放描述多个页面更改的 WAL 记录时，您必须小心正确锁定页面，以防止并发热备查询看到不一致的状态。如果这需要同时持有两个或更多缓冲区锁，您必须以适当的顺序锁定页面，并且在完成所有更改之前不要释放锁。
+A REDO routine uses the data and page references included in the WAL record
+to reconstruct the new state of the page.  The record decoding functions
+and macros in xlogreader.c/h can be used to extract the data from the record.
 
-注意，我们只有在知道操作是序列化的情况下才能使用 PageSetLSN/PageGetLSN()。只有 Startup 进程可以在恢复期间修改数据块，因此 Startup 进程可以执行 PageGetLSN() 而不必担心序列化问题。所有其他进程只有在持有独占缓冲区锁或共享锁加缓冲区头锁时，或者在持有关系的 AccessExclusiveLock 时直接写入数据块而不是通过共享缓冲区时，才能调用 PageSet/GetLSN。
+When replaying a WAL record that describes changes on multiple pages, you
+must be careful to lock the pages properly to prevent concurrent Hot Standby
+queries from seeing an inconsistent state.  If this requires that two
+or more buffer locks be held concurrently, you must lock the pages in
+appropriate order, and not release the locks until all the changes are done.
 
-## 编写提示
+Note that we must only use PageSetLSN/PageGetLSN() when we know the action
+is serialised. Only Startup process may modify data blocks during recovery,
+so Startup process may execute PageGetLSN() without fear of serialisation
+problems. All other processes must only call PageSet/GetLSN when holding
+either an exclusive buffer lock or a shared lock plus buffer header lock,
+or be writing the data block directly rather than through shared buffers
+while holding AccessExclusiveLock on the relation.
 
-在某些情况下，我们在不写入前面的 WAL 记录的情况下向数据块写入额外信息。这应该仅在数据可以在崩溃后重建且该操作仅仅是优化性能的情况下发生。当写入提示时，我们使用 MarkBufferDirtyHint() 将块标记为脏。
 
-如果缓冲区是干净的且使用校验和，则 MarkBufferDirtyHint() 插入 XLOG_FPI_FOR_HINT 记录以确保我们获取包含提示的完整页面映像。我们这样做是为了在写入脏页时避免部分页面写入。恢复期间不写入 WAL，因此我们在恢复时简单地跳过因提示而脏化块。
+Writing Hints
+-------------
 
-如果您确实决定优化掉 WAL 记录，则必须将对 MarkBufferDirty() 的任何调用替换为 MarkBufferDirtyHint()，否则您将暴露部分页面写入的风险。
+In some cases, we write additional information to data blocks without
+writing a preceding WAL record. This should only happen iff the data can
+be reconstructed later following a crash and the action is simply a way
+of optimising for performance. When a hint is written we use
+MarkBufferDirtyHint() to mark the block dirty.
 
-堆页面中的全可见提示（PD_ALL_VISIBLE）是一种特殊情况，因为它在某些方面被视为持久更改，在其他方面被视为提示。它必须满足不变性：如果堆页面的关联可见性映射（VM）位被设置，则堆页面本身上的 PD_ALL_VISIBLE 也被设置。清除 PD_ALL_VISIBLE 始终被视为完全持久更改以维持此不变性。此外，如果启用了校验和或 wal_log_hints，设置 PD_ALL_VISIBLE 也被视为完全持久更改以防止撕裂页面。
+If the buffer is clean and checksums are in use then MarkBufferDirtyHint()
+inserts an XLOG_FPI_FOR_HINT record to ensure that we take a full page image
+that includes the hint. We do this to avoid a partial page write, when we
+write the dirtied page. WAL is not written during recovery, so we simply skip
+dirtying blocks because of hints when in recovery.
 
-但是，如果既未启用校验和也未启用 wal_log_hints，如果唯一更改是 PD_ALL_VISIBLE，则撕裂页面无关紧要；因此不获取完整堆页面映像，也不更新堆页面的 LSN。注意：即使有关联的 WAL 记录，在应用此优化时更新堆页面的 LSN 也是不正确的，因为页面的后续修改者（例如不相关的 UPDATE）可能会错误地认为不需要完整页面映像。
+If you do decide to optimise away a WAL record, then any calls to
+MarkBufferDirty() must be replaced by MarkBufferDirtyHint(),
+otherwise you will expose the risk of partial page writes.
 
-## 文件系统操作的预写日志
+The all-visible hint in a heap page (PD_ALL_VISIBLE) is a special
+case, because it is treated like a durable change in some respects and
+a hint in other respects. It must satisfy the invariant that, if a
+heap page's associated visibilitymap (VM) bit is set, then
+PD_ALL_VISIBLE is set on the heap page itself. Clearing of
+PD_ALL_VISIBLE is always treated like a fully-durable change to
+maintain this invariant. Additionally, if checksums or wal_log_hints
+are enabled, setting PD_ALL_VISIBLE is also treated like a
+fully-durable change to protect against torn pages.
 
-上一节描述了如何对仅更改共享缓冲区内页面内容的操作进行 WAL 记录。对于那种类型的操作，通常在开始进行实际更改之前检查所有可能的错误情况（例如页面上空间不足）是可能的。因此，我们可以通过将它们包装到临界区中使更改和相关 WAL 日志记录的创建成为"原子"操作——中途失败的几率足够低，如果真的发生，PANIC 是可以接受的。
+But, if neither checksums nor wal_log_hints are enabled, torn pages
+are of no consequence if the only change is to PD_ALL_VISIBLE; so no
+full heap page image is taken, and the heap page's LSN is not
+updated. NB: it would be incorrect to update the heap page's LSN when
+applying this optimization, even though there is an associated WAL
+record, because subsequent modifiers (e.g. an unrelated UPDATE) of the
+page may falsely believe that a full page image is not required.
 
-显然，这种方法不适用于要记录的操作中存在显著失败概率的情况，例如创建新文件或数据库。我们不希望 PANIC，尤其不希望在我们已经写入了说我们执行了操作的 WAL 记录之后 PANIC——如果我们这样做了，记录的重放可能会再次失败并再次 PANIC，使故障无法恢复。这意味着普通的 WAL 规则"在更改之前写入 WAL"不起作用，我们需要为这种情况设计不同的方案。
+Write-Ahead Logging for Filesystem Actions
+------------------------------------------
 
-有几种基本类型的文件系统操作存在这个问题。以下是我们如何处理每一种：
+The previous section described how to WAL-log actions that only change page
+contents within shared buffers.  For that type of action it is generally
+possible to check all likely error cases (such as insufficient space on the
+page) before beginning to make the actual change.  Therefore we can make
+the change and the creation of the associated WAL log record "atomic" by
+wrapping them into a critical section --- the odds of failure partway
+through are low enough that PANIC is acceptable if it does happen.
 
-1. 向现有表添加磁盘页面。
+Clearly, that approach doesn't work for cases where there's a significant
+probability of failure within the action to be logged, such as creation
+of a new file or database.  We don't want to PANIC, and we especially don't
+want to PANIC after having already written a WAL record that says we did
+the action --- if we did, replay of the record would probably fail again
+and PANIC again, making the failure unrecoverable.  This means that the
+ordinary WAL rule of "write WAL before the changes it describes" doesn't
+work, and we need a different design for such cases.
 
-此操作根本不进行 WAL 记录。我们通过在表末尾写入一页零来扩展表。我们必须实际执行此写入，以确保文件系统已分配空间。如果写入失败，我们可以正常报错。一旦知道空间已分配，我们就可以通过一个或多个正常的 WAL 记录操作初始化和填充页面。因为我们可能在扩展文件和写出 WAL 条目之间崩溃，所以我们必须将发现表或索引中的全零页面视为非错误条件。在这种情况下，我们可以回收空间以供重用。
+There are several basic types of filesystem actions that have this
+issue.  Here is how we deal with each:
 
-2. 创建新表，需要在文件系统中创建新文件。
+1. Adding a disk page to an existing table.
 
-我们尝试创建文件，如果成功，我们创建一个 WAL 记录说明我们做到了。如果不成功，我们可以抛出错误。注意，有一个窗口期，我们已经创建了文件但尚未向其写入任何 WAL 到磁盘。如果在此期间崩溃，文件将作为"孤儿"留在磁盘上。可以通过让数据库重启搜索 pg_class 中没有已提交条目的文件来清理此类孤儿，但目前没有这样做，因为有可能删除对崩溃取证分析有用的数据。孤儿文件是无害的——最坏情况下它们浪费一点磁盘空间——因为我们在分配新的 relfilenumber OID 时检查磁盘冲突。因此清理并不是真的必要。
+This action isn't WAL-logged at all.  We extend a table by writing a page
+of zeroes at its end.  We must actually do this write so that we are sure
+the filesystem has allocated the space.  If the write fails we can just
+error out normally.  Once the space is known allocated, we can initialize
+and fill the page via one or more normal WAL-logged actions.  Because it's
+possible that we crash between extending the file and writing out the WAL
+entries, we have to treat discovery of an all-zeroes page in a table or
+index as being a non-error condition.  In such cases we can just reclaim
+the space for re-use.
 
-3. 删除表，需要可能失败的 unlink()。
+2. Creating a new table, which requires a new file in the filesystem.
 
-我们的方法是先对操作进行 WAL 记录，但将实际 unlink() 调用的失败视为警告而不是错误条件。同样，这可能会留下孤儿文件，但与替代方案相比，这是廉价的。由于我们只有在提交了 DROP TABLE 事务之后才能真正执行 unlink()，无论如何抛出错误都是不可能的。（值得注意的是，关于文件删除的 WAL 条目实际上是删除事务的提交记录的一部分。）
+We try to create the file, and if successful we make a WAL record saying
+we did it.  If not successful, we can just throw an error.  Notice that
+there is a window where we have created the file but not yet written any
+WAL about it to disk.  If we crash during this window, the file remains
+on disk as an "orphan".  It would be possible to clean up such orphans
+by having database restart search for files that don't have any committed
+entry in pg_class, but that currently isn't done because of the possibility
+of deleting data that is useful for forensic analysis of the crash.
+Orphan files are harmless --- at worst they waste a bit of disk space ---
+because we check for on-disk collisions when allocating new relfilenumber
+OIDs.  So cleaning up isn't really necessary.
 
-4. 创建和删除数据库和表空间，需要创建和删除目录和整个目录树。
+3. Deleting a table, which requires an unlink() that could fail.
 
-这些情况的处理方式类似于创建单个文件，即我们先尝试执行操作，如果成功则写入 WAL 条目。当然，可能浪费的磁盘空间量要大得多。在创建的情况下，如果创建失败，我们尝试再次删除目录树，以减少浪费空间的风险。删除操作中途失败会导致数据库损坏：DROP 失败，但一些数据已经丢失。对此我们无能为力，而且无论如何这可能是用户不再想要的数据。
+Our approach here is to WAL-log the operation first, but to treat failure
+of the actual unlink() call as a warning rather than error condition.
+Again, this can leave an orphan file behind, but that's cheap compared to
+the alternatives.  Since we can't actually do the unlink() until after
+we've committed the DROP TABLE transaction, throwing an error would be out
+of the question anyway.  (It may be worth noting that the WAL entry about
+the file deletion is actually part of the commit record for the dropping
+transaction.)
 
-在所有这些情况下，如果 WAL 重放无法重做原始操作，我们必须 panic 并中止恢复。DBA 将不得不手动清理（例如，释放一些磁盘空间或修复目录权限），然后重新启动恢复。这是不在成功执行原始操作之前写入 WAL 条目的部分原因。
+4. Creating and deleting databases and tablespaces, which requires creating
+and deleting directories and entire directory trees.
 
-## 跳过新 RelFileLocator 的 WAL
+These cases are handled similarly to creating individual files, ie, we
+try to do the action first and then write a WAL entry if it succeeded.
+The potential amount of wasted disk space is rather larger, of course.
+In the creation case we try to delete the directory tree again if creation
+fails, so as to reduce the risk of wasted space.  Failure partway through
+a deletion operation results in a corrupt database: the DROP failed, but
+some of the data is gone anyway.  There is little we can do about that,
+though, and in any case it was presumably data the user no longer wants.
 
-在 wal_level=minimal 下，如果更改修改了 ROLLBACK 将 unlink 的 relfilenumber，树内访问方法不为该更改写入 WAL。不调用 RelationNeedsWAL() 而写入 WAL 的代码必须检查这种情况。这种跳过是强制性的。如果同一块的 WAL 写入更改 precede WAL 跳过更改，REDO 可能会覆盖 WAL 跳过更改。如果同一块的 WAL 写入更改跟随 WAL 跳过更改，会出现相关问题。当 WAL 记录不包含完整页面映像时，REDO 期望页面与其在记录插入之前的内容匹配。WAL 跳过更改可能根本不会到达磁盘，在 full_page_writes=off 下违反 REDO 的预期。对于任何访问方法，CommitTransaction() 在记录提交之前写入并 fsync 受影响的块。
+In all of these cases, if WAL replay fails to redo the original action
+we must panic and abort recovery.  The DBA will have to manually clean up
+(for instance, free up some disk space or fix directory permissions) and
+then restart recovery.  This is part of the reason for not writing a WAL
+entry until we've successfully done the original action.
 
-未来的访问方法最好也这样做。但是，还有两种其他方法可行。首先，访问方法可以通过调用 FlushRelationBuffers() 和 smgrimmedsync() 不可逆地将给定 fork 从 WAL 跳过转换为 WAL 写入。其次，访问方法可以选择无条件地为永久关系写入 WAL。在这些方法下，访问方法回调不得调用对 RelationNeedsWAL() 做出反应的函数。
 
-这仅适用于其重放将修改存储在新 relfilenumber 中的字节的 WAL 记录。它不适用于关于 relfilenumber 的其他记录，例如 XLOG_SMGR_CREATE。因为它在单个 relfilenumbers 级别操作，RelationNeedsWAL() 对于紧密耦合的关系可能不同。考虑 "CREATE TABLE t (); BEGIN; ALTER TABLE t ADD c text; ..."，其中 ALTER TABLE 添加 TOAST 关系。TOAST 关系将跳过 WAL，而拥有它的表不会。ALTER TABLE SET TABLESPACE 将导致表跳过 WAL，但这不会影响其索引。
+Skipping WAL for New RelFileLocator
+--------------------------------
 
-## 异步提交
+Under wal_level=minimal, if a change modifies a relfilenumber that ROLLBACK
+would unlink, in-tree access methods write no WAL for that change.  Code that
+writes WAL without calling RelationNeedsWAL() must check for this case.  This
+skipping is mandatory.  If a WAL-writing change preceded a WAL-skipping change
+for the same block, REDO could overwrite the WAL-skipping change.  If a
+WAL-writing change followed a WAL-skipping change for the same block, a
+related problem would arise.  When a WAL record contains no full-page image,
+REDO expects the page to match its contents from just before record insertion.
+A WAL-skipping change may not reach disk at all, violating REDO's expectation
+under full_page_writes=off.  For any access method, CommitTransaction() writes
+and fsyncs affected blocks before recording the commit.
 
-从 PostgreSQL 8.3 开始，可以执行异步提交——即，我们不等待提交的 WAL 记录被 fsync'ed。当 synchronous_commit = off 时，我们执行异步提交。我们不执行到提交 LSN 的 XLogFlush()，而只是在共享内存中记录 LSN。然后后端继续其他工作。我们仅为异步提交记录 LSN，不为中止记录；永远不需要刷新一份中止记录，因为崩溃后的假设是事务无论如何都中止了。
+Prefer to do the same in future access methods.  However, two other approaches
+can work.  First, an access method can irreversibly transition a given fork
+from WAL-skipping to WAL-writing by calling FlushRelationBuffers() and
+smgrimmedsync().  Second, an access method can opt to write WAL
+unconditionally for permanent relations.  Under these approaches, the access
+method callbacks must not call functions that react to RelationNeedsWAL().
 
-当事务正在删除关系时，我们总是强制同步提交，以确保在从文件系统中删除关系之前提交记录已到达磁盘。此外，某些具有不可回滚副作用（例如文件系统更改）的实用命令强制同步提交，以最小化文件系统更改已完成但事务未保证提交的窗口期。
+This applies only to WAL records whose replay would modify bytes stored in the
+new relfilenumber.  It does not apply to other records about the relfilenumber,
+such as XLOG_SMGR_CREATE.  Because it operates at the level of individual
+relfilenumbers, RelationNeedsWAL() can differ for tightly-coupled relations.
+Consider "CREATE TABLE t (); BEGIN; ALTER TABLE t ADD c text; ..." in which
+ALTER TABLE adds a TOAST relation.  The TOAST relation will skip WAL, while
+the table owning it will not.  ALTER TABLE SET TABLESPACE will cause a table
+to skip WAL, but that won't affect its indexes.
 
-walwriter 定期唤醒（通过 wal_writer_delay）或被唤醒（通过其 latch，由异步提交的后端设置）并执行 XLogBackgroundFlush()。这会检查最后一个完全填充的 WAL 页面的位置。如果该位置向前移动，那么我们写入到该点的所有更改缓冲区，以便在满负载下我们只写入整个缓冲区。如果活动中断且当前 WAL 页面与之前相同，那么我们找出最近异步提交的 LSN，并在需要时写入到该点（即，如果它在当前 WAL 页面中）。如果自上次刷新以来已经过去超过 wal_writer_delay，或者已经写入超过 wal_writer_flush_after 块，WAL 也会刷新到当前位置。这种安排本身将保证异步提交记录在事务完成后最多两次 wal_writer_delay 后到达磁盘。但是，我们也允许 XLogFlush "灵活地"写入/刷新完整缓冲区（即，不在循环 WAL 缓冲区区域的末尾环绕），以最小化在高负载下每个 walwriter 周期填充多个 WAL 页面时发出的写入次数。这使得最坏情况延迟为三个 wal_writer_delay 周期。
 
-异步提交还有一些其他细微要点需要考虑。首先，对于 CLOG 的每个页面，我们必须记住影响该页面的最新提交的 LSN，以便我们可以执行与普通关系页面相同的"先刷新 WAL 再写入"规则。否则，提交记录可能会在 WAL 记录之前到达磁盘。同样，中止记录不需要纳入此考虑。
+Asynchronous Commit
+-------------------
 
-实际上，我们为每个 clog 页面存储多个 LSN。这与我们在可见性测试期间设置事务状态提示位的方式有关。我们不能在关系页面上设置事务已提交的提示位并使该记录在提交的 WAL 记录之前到达磁盘。由于可见性测试通常在持有缓冲区共享锁时进行，我们没有选项更改页面的 LSN 以保证 WAL 同步。相反，如果我们尚未将 WAL 刷新到与事务关联的 LSN，我们推迟设置提示位。这需要跟踪每个未刷新的异步提交的 LSN。将此数据与 clog 缓冲区关联很方便：因为我们会在写入 clog 页面之前刷新 WAL，我们知道只要保存其提交状态的 clog 页面仍在内存中，就不需要记住事务的 LSN。但是，为每个 clog 位置存储 LSN 的天真方法并不吸引人：LSN 比两位提交状态字段大 32 倍，因此每个 8K clog 缓冲页面我们需要 256K 的额外共享内存。我们选择改为每页面存储较少数量的 LSN，其中每个 LSN 是与该页面上连续事务 ID 范围内的任何事务提交关联的最高 LSN。这以设置事务提示位时可能不必要的延迟为代价节省了存储。
+As of PostgreSQL 8.3 it is possible to perform asynchronous commits - i.e.,
+we don't wait while the WAL record for the commit is fsync'ed.
+We perform an asynchronous commit when synchronous_commit = off.  Instead
+of performing an XLogFlush() up to the LSN of the commit, we merely note
+the LSN in shared memory.  The backend then continues with other work.
+We record the LSN only for an asynchronous commit, not an abort; there's
+never any need to flush an abort record, since the presumption after a
+crash would be that the transaction aborted anyway.
 
-多少个事务应该共享相同的缓存 LSN（N）？如果系统的工作负载仅由小型异步提交事务组成，那么让 N 类似于每个 walwriter 周期的事务数是合理的，因为那是事务真正提交（因此可提示）的粒度。最坏的情况是同步提交事务与稍后提交的异步提交事务共享缓存 LSN；即使我们付费将第一个事务同步到磁盘，我们也无法提示其输出，直到第二个事务同步，最多三个 walwriter 周期后。这主张尽可能保持 N（组大小）小。目前我们将组大小设置为 32，这使得 LSN 缓存空间与实际 clog 缓冲空间大小相同（独立于 BLCKSZ）。
+We always force synchronous commit when the transaction is deleting
+relations, to ensure the commit record is down to disk before the relations
+are removed from the filesystem.  Also, certain utility commands that have
+non-roll-backable side effects (such as filesystem changes) force sync
+commit to minimize the window in which the filesystem change has been made
+but the transaction isn't guaranteed committed.
 
-我们可以同时运行同步和异步提交事务是有用的，但这的安全性可能不是立即显而易见的。假设我们有两个事务 T1 和 T2。日志序列号（LSN）是 WAL 序列中记录事务提交的点，因此 LSN1 和 LSN2 是那些事务的提交记录。如果 T2 可以看到 T1 所做的更改，那么当 T2 提交时，LSN2 必须跟在 LSN1 之后。因此，当 T2 提交时，可以确定 T1 所做的所有更改现在也记录在 WAL 中。无论 T1 是异步还是同步，这都是正确的。因此，异步提交和同步提交可以安全地并发工作，而不会危及同步提交写入的数据。子事务在这里不重要，因为最终的磁盘写入仅发生在顶级事务的提交时。
+The walwriter regularly wakes up (via wal_writer_delay) or is woken up
+(via its latch, which is set by backends committing asynchronously) and
+performs an XLogBackgroundFlush().  This checks the location of the last
+completely filled WAL page.  If that has moved forwards, then we write all
+the changed buffers up to that point, so that under full load we write
+only whole buffers.  If there has been a break in activity and the current
+WAL page is the same as before, then we find out the LSN of the most
+recent asynchronous commit, and write up to that point, if required (i.e.
+if it's in the current WAL page).  If more than wal_writer_delay has
+passed, or more than wal_writer_flush_after blocks have been written, since
+the last flush, WAL is also flushed up to the current location.  This
+arrangement in itself would guarantee that an async commit record reaches
+disk after at most two times wal_writer_delay after the transaction
+completes. However, we also allow XLogFlush to write/flush full buffers
+"flexibly" (ie, not wrapping around at the end of the circular WAL buffer
+area), so as to minimize the number of writes issued under high load when
+multiple WAL pages are filled per walwriter cycle. This makes the worst-case
+delay three wal_writer_delay cycles.
 
-数据块的更改除非 WAL 刷新到数据块 LSN 的点，否则无法到达磁盘。任何尝试将不安全数据写入磁盘的操作都将触发写入，确保该事务和先前事务写入的所有数据的安全。数据块和 clog 页面都受到 LSN 的保护。
+There are some other subtle points to consider with asynchronous commits.
+First, for each page of CLOG we must remember the LSN of the latest commit
+affecting the page, so that we can enforce the same flush-WAL-before-write
+rule that we do for ordinary relation pages.  Otherwise the record of the
+commit might reach disk before the WAL record does.  Again, abort records
+need not factor into this consideration.
 
-临时表的更改不进行 WAL 记录，因此可能在 T1 提交之前到达磁盘，但我们不在乎，因为临时表内容无论如何都不会在崩溃后幸存。
+In fact, we store more than one LSN for each clog page.  This relates to
+the way we set transaction status hint bits during visibility tests.
+We must not set a transaction-committed hint bit on a relation page and
+have that record make it to disk prior to the WAL record of the commit.
+Since visibility tests are normally made while holding buffer share locks,
+we do not have the option of changing the page's LSN to guarantee WAL
+synchronization.  Instead, we defer the setting of the hint bit if we have
+not yet flushed WAL as far as the LSN associated with the transaction.
+This requires tracking the LSN of each unflushed async commit.  It is
+convenient to associate this data with clog buffers: because we will flush
+WAL before writing a clog page, we know that we do not need to remember a
+transaction's LSN longer than the clog page holding its commit status
+remains in memory.  However, the naive approach of storing an LSN for each
+clog position is unattractive: the LSNs are 32x bigger than the two-bit
+commit status fields, and so we'd need 256K of additional shared memory for
+each 8K clog buffer page.  We choose instead to store a smaller number of
+LSNs per page, where each LSN is the highest LSN associated with any
+transaction commit in a contiguous range of transaction IDs on that page.
+This saves storage at the price of some possibly-unnecessary delay in
+setting transaction hint bits.
 
-跳过新 relfilenumbers 的 WAL 的数据库写入也是安全的。在这些情况下，数据完全有可能在 T1 提交之前到达磁盘，因为 T1 将在没有任何互锁的情况下将其 fsync 到磁盘。但是，所有这些路径都设计为写入其他事务在 T1 提交之前无法看到的数据。因此，情况与普通 WAL 记录的更新没有什么不同。
+How many transactions should share the same cached LSN (N)?  If the
+system's workload consists only of small async-commit transactions, then
+it's reasonable to have N similar to the number of transactions per
+walwriter cycle, since that is the granularity with which transactions will
+become truly committed (and thus hintable) anyway.  The worst case is where
+a sync-commit xact shares a cached LSN with an async-commit xact that
+commits a bit later; even though we paid to sync the first xact to disk,
+we won't be able to hint its outputs until the second xact is sync'd, up to
+three walwriter cycles later.  This argues for keeping N (the group size)
+as small as possible.  For the moment we are setting the group size to 32,
+which makes the LSN cache space the same size as the actual clog buffer
+space (independently of BLCKSZ).
 
-## 恢复期间的事务模拟
+It is useful that we can run both synchronous and asynchronous commit
+transactions concurrently, but the safety of this is perhaps not
+immediately obvious.  Assume we have two transactions, T1 and T2.  The Log
+Sequence Number (LSN) is the point in the WAL sequence where a transaction
+commit is recorded, so LSN1 and LSN2 are the commit records of those
+transactions.  If T2 can see changes made by T1 then when T2 commits it
+must be true that LSN2 follows LSN1.  Thus when T2 commits it is certain
+that all of the changes made by T1 are also now recorded in the WAL.  This
+is true whether T1 was asynchronous or synchronous.  As a result, it is
+safe for asynchronous commits and synchronous commits to work concurrently
+without endangering data written by synchronous commits.  Sub-transactions
+are not important here since the final write to disk only occurs at the
+commit of the top level transaction.
 
-在恢复期间，我们按发生的顺序重放事务更改。作为此重放的一部分，我们模拟一些事务行为，以便只读后端可以获取 MVCC 快照。我们通过维护属于正在重放的事务的 XID 列表来做到这一点，因此每个已为数据库写入记录 WAL 记录的事务都存在於数组中，直到它提交。更多细节在 procarray.c 的注释中给出。
+Changes to data blocks cannot reach disk unless WAL is flushed up to the
+point of the LSN of the data blocks.  Any attempt to write unsafe data to
+disk will trigger a write which ensures the safety of all data written by
+that and prior transactions.  Data blocks and clog pages are both protected
+by LSNs.
 
-许多操作根本不写入 WAL 记录，例如只读事务。这些对恢复中的 MVCC 没有影响，我们可以假装它们从未发生过。子事务提交也不写入 WAL 记录，影响很小，因为锁等待者需要等待父事务完成。
+Changes to a temp table are not WAL-logged, hence could reach disk in
+advance of T1's commit, but we don't care since temp table contents don't
+survive crashes anyway.
 
-并非所有事务行为都被模拟，例如我们不将事务条目插入锁表，也不在内存中维护事务栈。Clog、multixact 和 commit_ts 条目正常创建。Subtrans 在恢复期间维护，但事务树的细节被忽略，所有子事务直接引用顶级 TransactionId。由于提交是原子的，这提供了正确的锁等待行为，同时大大简化了子事务的模拟。
+Database writes that skip WAL for new relfilenumbers are also safe.  In these
+cases it's entirely possible for the data to reach disk before T1's commit,
+because T1 will fsync it down to disk without any sort of interlock.  However,
+all these paths are designed to write data that no other transaction can see
+until after T1 commits.  The situation is thus not different from ordinary
+WAL-logged updates.
 
-恢复中锁定机制的更多细节在 Lock rmgr 代码的注释中给出。
+Transaction Emulation during Recovery
+-------------------------------------
+
+During Recovery we replay transaction changes in the order they occurred.
+As part of this replay we emulate some transactional behaviour, so that
+read only backends can take MVCC snapshots. We do this by maintaining a
+list of XIDs belonging to transactions that are being replayed, so that
+each transaction that has recorded WAL records for database writes exist
+in the array until it commits. Further details are given in comments in
+procarray.c.
+
+Many actions write no WAL records at all, for example read only transactions.
+These have no effect on MVCC in recovery and we can pretend they never
+occurred at all. Subtransaction commit does not write a WAL record either
+and has very little effect, since lock waiters need to wait for the
+parent transaction to complete.
+
+Not all transactional behaviour is emulated, for example we do not insert
+a transaction entry into the lock table, nor do we maintain the transaction
+stack in memory. Clog, multixact and commit_ts entries are made normally.
+Subtrans is maintained during recovery but the details of the transaction
+tree are ignored and all subtransactions reference the top-level TransactionId
+directly. Since commit is atomic this provides correct lock wait behaviour
+yet simplifies emulation of subtransactions considerably.
+
+Further details on locking mechanics in recovery are given in comments
+with the Lock rmgr code.
