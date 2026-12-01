@@ -7,6 +7,8 @@ language = "en"
 additional-css = ["theme/custom.css"]
 git-repository-url = "https://github.com/coreele/pgnote"
 git-repository-icon = "fab-github"
+# 关闭侧栏章节自动编号（1. / 1.1. 等）
+no-section-label = true
 
 [output.html.fold]
 enable = true
