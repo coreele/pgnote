@@ -105,7 +105,7 @@
   - [resowner](./backend/utils/resowner/resowner.md)
     - [README](./backend/utils/resowner/README.md)
     - [Overview](./backend/utils/resowner/overview.md)
-- [replication](./backend/replication/replication.md)
+- [Replication](./backend/replication/replication.md)
   - [README](./backend/replication/README.md)
   - [Streaming Replication & Log Decoding](./backend/replication/streaming_replication.md)
   - [Replication Slot & Timeline](./backend/replication/replication_slot_timeline.md)
@@ -114,4 +114,4 @@
 
 # Tools
 
-- [pageinspect](./tools/pageinspect.md)
+- [Pageinspect](./tools/pageinspect.md)
