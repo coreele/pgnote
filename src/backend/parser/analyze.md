@@ -52,7 +52,9 @@ typedef struct Query
 
 ## Transform
 
-`transformStmt` 处理三种不同 `select`(`select into` 会被视为 `create table as`，在 `transformOptionalselectInto` 中处理)
+`transformStmt` 处理三种不同 `select`
+
+> (`select into` 会被视为 `create table as`，在 `transformOptionalselectInto` 中处理)
 
 ```cpp
 exec_simple_query | pg_analyze_and_rewrite_fixedparams | pg_analyze_and_rewrite_fixedparams
@@ -85,18 +87,18 @@ transformselectStmt
 	/* ... */
 ```
 
-## Range Table
+## Range
 
-| 形态            | 阶段     | 说明          | 生成点 → 挂载点                                    |
-| --------------- | -------- | ------------- | -------------------------------------------------- |
-| `tb`            | 文本     | 名字          | SQL 字面量                                         |
-| `RangeVar`      | 语法     | 解析树表引用  | `gram.y`: `makeRangeVar` → `SelectStmt.fromClause` |
-| `RangeTblEntry` | 语义     | 作用域表条目  | `addRangeTableEntry` → `p_rtable` / `Query.rtable` |
-| `NamespaceItem` | 名称空间 | 可解析列来源  | `buildNSItemFromTupleDesc` → `p_namespace`         |
-| `Var`           | 列绑定   | 列→RTE+属性号 | `makeVar` → `targetList` / `qual` …                |
-| `RelOptInfo`    | 优化     | 代价与路径    | `build_simple_rel` → `simple_rel_array`            |
-| `Relation`      | 缓存     | 运行时描述符  | `relation_open` → RelCache                         |
-| `pg_class` 等   | 持久     | 目录元数据    | DDL / bootstrap → 系统目录                         |
+| 形态            | 阶段     | 说明          | 生成点                     | 挂载点                      |
+| --------------- | -------- | ------------- | -------------------------- | --------------------------- |
+| `tb`            | 文本     | 名字          | SQL 字面量                 | —                           |
+| `RangeVar`      | 语法     | 解析树表引用  | `gram.y`: `makeRangeVar`   | `SelectStmt.fromClause`     |
+| `RangeTblEntry` | 语义     | 作用域表条目  | `addRangeTableEntry`       | `p_rtable` / `Query.rtable` |
+| `NamespaceItem` | 名称空间 | 可解析列来源  | `buildNSItemFromTupleDesc` | `p_namespace`               |
+| `Var`           | 列绑定   | 列→RTE+属性号 | `makeVar`                  | `targetList` / `qual` …     |
+| `RelOptInfo`    | 优化     | 代价与路径    | `build_simple_rel`         | `simple_rel_array`          |
+| `Relation`      | 缓存     | 运行时描述符  | `relation_open`            | RelCache                    |
+| `pg_class` 等   | 持久     | 目录元数据    | DDL / bootstrap            | 系统目录                    |
 
 
 ```cpp
@@ -124,7 +126,7 @@ typedef enum RTEKind
 } RTEKind;
 ```
 
-## transformFromClause
+## From
 
 ```cpp
 transformFromClause
@@ -169,7 +171,7 @@ SysCache[RELOID]
 SysCache[RELNAMENSP]
 ```
 
-### 解析表名
+### Relation
 
 `RangeVar` --> `relid` --> `Relation`
 
@@ -185,7 +187,7 @@ parserOpenTable /* parser/parse_relation.c: parser support routines dealing with
 				return rd;
 ```
 
-`RangeVarGetRelidExtended` 内部查找过程
+`RangeVarGetRelidExtended`:
 
 ```cpp
 RangeVarGetRelidExtended
@@ -204,7 +206,7 @@ RangeVarGetRelidExtended
 - `syscache.c`: 逻辑索引缓存管理层
 - `catcache.c`: 底层元组缓存实现
 
-### 构建名称空间
+### Namespace
 
 `buildNSItemFromTupleDesc`
 
@@ -215,32 +217,48 @@ RangeVarGetRelidExtended
 
 在 PostgreSQL 中，这两种方式分别对应 **“投影别名”** 和 **“数据源别名”**。
 
-| 形式        | 语法示例                 | 生效阶段             | 核心作用             |
-| --------- | -------------------- | ---------------- | ---------------- |
-| **投影别名**  | `select a AS x ...`  | **输出层** (Output) | **修饰性**：重命名输出列   |
+| 形式           | 语法示例             | 生效阶段            | 核心作用                     |
+| -------------- | -------------------- | ------------------- | ---------------------------- |
+| **投影别名**   | `select a AS x ...`  | **输出层** (Output) | **修饰性**：重命名输出列     |
 | **数据源别名** | `FROM tb AS t(x, y)` | **输入层** (Input)  | **结构性**：重定义表结构标识 |
 
 为什么需要数据源别名?
 
-1. 解决“无名数据”的定义问题
+1. 无名源：VALUES / 子查询没有表名、列名，不写别名就无法在 WHERE 里引用
 
 ```sql
-select a from (values (1), (2), (3)) as tb(a) where a < 3;
+select a from (values (1), (2), (3)) as t(a) where a < 3;
 ```
 
-2. 简化复杂查询的引用
+2. 输入侧改名：后面 WHERE / JOIN 都用新名；投影 `AS` 只改输出标题，WHERE 仍要写原列名
 
 ```sql
-select x, y, c  from tb as t(x, y) where x < 3;
+-- 投影别名：WHERE 仍写 a
+select a as x from tb where a < 3;
+
+-- 数据源别名：WHERE / SELECT 都写 x
+select x from tb as t(x, y) where x < 3;
 ```
 
-3. 表结构标识重命名
+3. 长名变短名：列名很长时，FROM 处一次性缩短，后面少打字
 
-`buildRelationAliases` 合并用户定义的别名和原列名形成完整的别名结构 `Alias` 保存到 RTE 的 `eref` 字段
+```sql
+select id, amt
+from order_detail_fact as t(id, amt)
+where amt > 100;
+-- 等价于反复写 order_detail_fact.customer_order_id / order_amount ...
+```
 
-![300](assets/NamespaceItem.png)
+`buildRelationAliases` 把用户别名与原列名合成完整 `Alias` 写入 RTE.`eref`；未列出的列保留原名。查列扫的就是 `eref->colnames`：
 
-## 解析投影
+```text
+from tb as t(x, y)  →  eref: x, y, c（c 未改名）
+                         |  |  |
+                         v  v  v
+                     tb: a, b, c
+```
+
+## Target
 
 `qry->targetList = transformTargetList`
 
@@ -265,7 +283,7 @@ transformTargetList /* parser/parse_target.c */
 		makeTargetEntry /* creates a TargetEntry node */
 ```
 
-## 解析过滤条件
+## Where
 
 `where a = 2`  ---> `qual = transformWhereClause`
 
@@ -284,7 +302,7 @@ select * from pg_type where oid = 23;
 - `oprright`: 右操作符类型oid
 - `oprcode`: 操作符的函数实现
 
-解析表达式
+`transformWhereClause`:
 
 ```cpp
 transformWhereClause
