@@ -39,7 +39,7 @@ select a, b from tb where a = 2;
 select from tb;
 ```
 
- SQL ----------> `gram.y(bison) `----------> `struct SelectStmt`
+`SQL --> gram.y(bison) --> SelectStmt`
 
 ```c
 SelectStmt
