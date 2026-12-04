@@ -9,7 +9,7 @@
 
 ## Structure
 
-- `ParseState`: 语义分析的工作上下文（working context），转换 `ParseTree` 为 `Query` 结构的**临时结构**，生成 `Query` 后丢弃
+`ParseState`: 语义分析的工作上下文（working context），转换 `ParseTree` 为 `Query` 结构的**临时结构**，生成 `Query` 后丢弃
 
 ```cpp
 /* State information used during parse analysis */
@@ -26,7 +26,7 @@ struct ParseState
 };
 ```
 
-- `Query`: 语义分析的**产物**，一棵可交给优化器的查询树；携带命令类型、`rtable`、`targetList` 等已解析信息，贯穿后续规划与执行
+`Query`: 语义分析的**产物**，一棵可交给优化器的查询树；携带命令类型、`rtable`、`targetList` 等已解析信息，贯穿后续规划与执行
 
 ```cpp
 typedef struct Query
@@ -54,7 +54,7 @@ typedef struct Query
 
 `transformStmt` 处理三种不同 `select`
 
-> (`select into` 会被视为 `create table as`，在 `transformOptionalselectInto` 中处理)
+> `select into` 会被视为 `create table as`，在 `transformOptionalselectInto` 中处理
 
 ```cpp
 exec_simple_query | pg_analyze_and_rewrite_fixedparams | pg_analyze_and_rewrite_fixedparams
