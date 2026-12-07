@@ -1,6 +1,6 @@
 # Boot
 
-## PostgresMain
+`PostgresMain`
 
 ```cpp
 main

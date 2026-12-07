@@ -7,7 +7,7 @@
 # Meta
 
 - [Architecture](./meta/arch.md)
-- [Code Structure](./meta/code.md)
+- [Source](./meta/source.md)
 - [Compile](./meta/compile.md)
 - [Boot](./meta/boot.md)
 - [Query](./meta/query.md)
