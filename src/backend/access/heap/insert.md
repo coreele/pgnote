@@ -78,7 +78,7 @@ finish_xact_command
     xact_started = false;
 ```
 
-## call stack
+## Stack
 
 ```cpp
 start_xact_command

@@ -4,12 +4,14 @@
 
 - 删除死元组（对象: 不可见的元组）
 - 冻结事务标识（对象: 可见的元组，避免事务 ID 回绕）
+
 ## 1. dead tuple
 
 - delete
 - update
-	- cold: delete + insert
-	- hot: delete(redirect) + insert
+  - cold: delete + insert
+  - hot: delete(redirect) + insert
+
 ## 2. line pointer
 
 LP 的四种状态
@@ -39,7 +41,6 @@ WHY: 为什么必须按照 `heap -> index -> heap` 的顺序处理，而不是�
 
 > 1. 如果 heap -> index 顺序直接清理 tuple 标记为 LP_UNUNSED，并发场景该 tuple 空间可能被复用，导致 index 指向非法数据
 > 2. 如果 index -> heap 顺序首先清理 index 同时清理其对应的可能已经失效的 tuple，逐个回表检查是否 DEAD 处理效率太低
-
 
 ## 3. `visibility`
 
@@ -75,12 +76,12 @@ lazy_scan_skip
 
 ```
 vacuum
-	prune | 页面修剪 | 收集tid并剪枝不可见元组 
+	prune | 页面修剪 | 收集tid并剪枝不可见元组
 	vacuum index | 根据tid清理索引
 	vacuum heap | 清理不可见元组
 ```
 
-## 6. Call stack
+## 6. Stack
 
 ```c
 ExecVacuum | vacuum /* vacuum relations or all releated tables */
@@ -123,12 +124,13 @@ ExecVacuum | vacuum /* vacuum relations or all releated tables */
 ```
 
 核心
+
 - `lazy_scan_heap`: 按块号扫描堆，通过 `heap_page_prune` 回收元组空间收集 TID（仍被索引引用的元组标记为 LP_DEAD），更新 VM 和 FSM
 - `lazy_vacuum_all_indexes`: 对每个索引调用 `ambulkdelete`（nbtree 扫描叶页，删除 `ctid ∈ 死 TID 集` 的项）
 - `lazy_vacuum_heap_rel`: 再次访问含死 TID 的堆页，将对应 `LP_DEAD` 改为 `LP_UNUSED`(slot 可复用)
 
-
 收尾
+
 - `lazy_cleanup_all_indexes`：`ambulkvacuumcleanup`（b-tree 回收空页、更新 `reltuples`）。
 - `lazy_truncate_heap`：表尾连续空页时缩小文件；并发扫描可能导致截断放弃。文件中部空洞不会消失。
 - `vac_update_relstats`：写入 `pg_class` / `pgstat`。

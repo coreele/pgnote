@@ -8,11 +8,11 @@
 
 源码：`src/backend/access/heap/pruneheap.c`。
 
-| 路径               | 入口                          | 锁                                     | 特点                    |
-| ---------------- | --------------------------- | ------------------------------------- | --------------------- |
-| **按需 prune**     | `heap_page_prune_opt()`     | 非阻塞 `ConditionalLockBufferForCleanup` | 读路径触发；页快满才做           |
-| **VACUUM prune** | `heap_page_prune()`         | 已持 cleanup lock                       | 每页必做；用 `OldestXmin`   |
-| **WAL replay**   | `heap_page_prune_execute()` | redo 路径                               | 应用 `XLOG_HEAP2_PRUNE` |
+| 路径             | 入口                        | 锁                                       | 特点                      |
+| ---------------- | --------------------------- | ---------------------------------------- | ------------------------- |
+| **按需 prune**   | `heap_page_prune_opt()`     | 非阻塞 `ConditionalLockBufferForCleanup` | 读路径触发；页快满才做    |
+| **VACUUM prune** | `heap_page_prune()`         | 已持 cleanup lock                        | 每页必做；用 `OldestXmin` |
+| **WAL replay**   | `heap_page_prune_execute()` | redo 路径                                | 应用 `XLOG_HEAP2_PRUNE`   |
 
 ## 2. Entry
 
@@ -68,13 +68,13 @@ PageSetPrunable(page, xid);   // heap_update / heap_delete · heapam.c
 
 ## 5. Function
 
-| 函数                          | 作用                                     |
-| --------------------------- | -------------------------------------- |
+| 函数                        | 作用                                                 |
+| --------------------------- | ---------------------------------------------------- |
 | `heap_page_prune_opt()`     | 检查 hint + 视界 + 空闲启发式；非阻塞拿 cleanup lock |
-| `heap_page_prune()`         | 扫描页、规划 HOT 链变更、写 WAL                   |
-| `heap_page_prune_execute()` | 应用 redirect/dead/unused + 碎片整理         |
-| `heap_prune_chain()`        | 单条 HOT 链的 prune 逻辑                     |
-| `PageRepairFragmentation()` | 紧凑页内空闲区（`bufpage.c`）                   |
+| `heap_page_prune()`         | 扫描页、规划 HOT 链变更、写 WAL                      |
+| `heap_page_prune_execute()` | 应用 redirect/dead/unused + 碎片整理                 |
+| `heap_prune_chain()`        | 单条 HOT 链的 prune 逻辑                             |
+| `PageRepairFragmentation()` | 紧凑页内空闲区（`bufpage.c`）                        |
 
 ## 6. Case
 
@@ -118,7 +118,7 @@ DELETE from test_prune where id = 3;
 VACUUM test_prune;   -- 每页直接 heap_page_prune，不依赖 PageIsFull
 ```
 
-### 6.3 Call Stack
+### 6.3 Stack
 
 ```c
 ExecVacuum | vacuum

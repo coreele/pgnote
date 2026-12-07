@@ -109,7 +109,7 @@ finish_xact_command
 							VirtualXactLockTableCleanup
 ```
 
-### 6. call stack
+### 6. Stack
 
 ```cpp
 exec_simple_query

@@ -12,7 +12,7 @@ typedef struct TableAmRoutine
 	bool		(*scan_getnextslot) (TableScanDesc scan,
 									 ScanDirection direction,
 									 TupleTableSlot *slot);
-    
+
     /* ... */
 }
 ```
@@ -52,7 +52,7 @@ typedef struct TupleTableSlot
  * 4. "virtual" tuple consisting of Datum/isnull arrays (TTSOpsVirtual)
  * ...
  */
- 
+
  typedef struct BufferHeapTupleTableSlot
  typedef struct HeapTupleTableSlot
  typedef struct MinimalTupleTableSlot
@@ -66,7 +66,7 @@ Virtual functions
 struct TupleTableSlotOps
 ```
 
-## call stack
+## Stack
 
 `select * from tb;`
 

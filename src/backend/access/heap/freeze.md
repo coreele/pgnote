@@ -3,6 +3,7 @@
 **概要**：XID 仅 32 位，用尽后会回绕。若页中老元组的 `xmin` 与当前 XID 的间隔逼近 2³¹，该元组会被误判为「未来事务插入」而不可见。freeze 在回绕临近前，将足够老的元组标记为**永久已提交**：此后判定可见性无需再查询 `pg_xact`（clog）。
 
 ![730](assets/wraparound.png)
+
 ## 1. XID wraparound
 
 - XID 仅 32 位，约 42 亿个即告耗尽，PostgreSQL 将其视为环形计数器
@@ -21,9 +22,6 @@ TransactionIdPrecedes(a, b) ≡ (int32)(a - b) < 0   /* 过去与未来各占 2�
 1. **可见性**：设置 `HEAP_XMIN_FROZEN` 后，任何快照无需查询 clog 即可判定该元组可见；
 2. **推进 `relfrozenxid`**：该字段语义为「表中所有 `XID < relfrozenxid` 的元组均已冻结（或不存在）」，即表内仍需查询 clog 的 XID 下界；其值推进越远，后续冻结工作量越小；
 3. **clog 截断**：全库各表 `relfrozenxid` 的最小值记录于 `datfrozenxid`，早于该值的 `pg_xact` 段可由 `vac_truncate_clog()` 删除。
-
-
-
 
 ## 2. `HEAP_XMIN_FROZEN`
 
@@ -49,10 +47,10 @@ TransactionIdPrecedes(a, b) ≡ (int32)(a - b) < 0   /* 过去与未来各占 2�
 
 两阶段：读 clog 的高代价判定放临界区外，临界区内只做内存改写与 WAL。
 
-| 阶段    | 入口                             | 位置     | 职责                                                     |
-| ------- | -------------------------------- | -------- | -------------------------------------------------------- |
+| 阶段    | 入口                             | 位置     | 职责                                                         |
+| ------- | -------------------------------- | -------- | ------------------------------------------------------------ |
 | prepare | `heap_prepare_freeze_tuple()`    | 临界区外 | 逐元组生成 `HeapTupleFreeze` 计划，维护页级 `HeapPageFreeze` |
-| execute | `heap_freeze_execute_prepared()` | 临界区内 | 复核 clog、改 tuple 头、写 `XLOG_HEAP2_FREEZE_PAGE`      |
+| execute | `heap_freeze_execute_prepared()` | 临界区内 | 复核 clog、改 tuple 头、写 `XLOG_HEAP2_FREEZE_PAGE`          |
 
 - `HeapTupleFreeze`：目标 `xmax` / `t_infomask` / `t_infomask2` / `frzflags`（xvac）/ `checkflags`（待复核）/ `offset`；
 - `HeapPageFreeze`：`freeze_required` + freeze / no-freeze 两套 `NewRelfrozenXid`（§5.2）。
@@ -61,12 +59,12 @@ TransactionIdPrecedes(a, b) ≡ (int32)(a - b) < 0   /* 过去与未来各占 2�
 
 `lazy_scan_prune()` 在 `heap_page_prune()` 后，对每个非 DEAD 的 `LP_NORMAL` 元组调用 `heap_prepare_freeze_tuple()`：初始化计划后逐字段判定，返回是否有可用计划，输出 `*totally_frozen`，并维护 `pagefrz`。落在 `relfrozenxid` 之前即报 `DATA_CORRUPTED`。
 
-| 字段            | 条件                  | 计划动作                                    | checkflag                                       |
-| --------------- | --------------------- | ------------------------------------------- | ----------------------------------------------- |
-| `xmin`          | 非普通 XID            | 已冻结                                      | —                                               |
-|                 | `< OldestXmin`        | `t_infomask \|= HEAP_XMIN_FROZEN`           | `..._XMIN_COMMITTED`                            |
-| `xvac`          | 普通 XID              | 冻结（MOVED_OFF 置 Invalid）                | —                                               |
-| `xmax`          | `< OldestXmin`        | 清空 xmax、`\|= HEAP_XMAX_INVALID`          | 非 lock-only 时 `..._XMAX_ABORTED`              |
+| 字段   | 条件           | 计划动作                           | checkflag                          |
+| ------ | -------------- | ---------------------------------- | ---------------------------------- |
+| `xmin` | 非普通 XID     | 已冻结                             | —                                  |
+|        | `< OldestXmin` | `t_infomask \|= HEAP_XMIN_FROZEN`  | `..._XMIN_COMMITTED`               |
+| `xvac` | 普通 XID       | 冻结（MOVED_OFF 置 Invalid）       | —                                  |
+| `xmax` | `< OldestXmin` | 清空 xmax、`\|= HEAP_XMAX_INVALID` | 非 lock-only 时 `..._XMAX_ABORTED` |
 
 - 复核推迟到 execute：prepare 仅登记 `checkflags`，查 clog 在临界区前、每页一次；
 - freeze_xmax 只会遇到 **lock-only 与 aborted updater**——已提交 updater 的 xmax `< OldestXmin` 时元组早已 DEAD 被 prune。
@@ -114,7 +112,7 @@ xidVacLimit = oldest_datfrozenxid + autovacuum_freeze_max_age; /* 2亿*/
 
 ---
 
-## 7. Call stack
+## 7. Stack
 
 ```text
 ExecVacuum | vacuum /* vacuum relations or all releated tables */

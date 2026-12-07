@@ -47,7 +47,7 @@ typedef struct SeqScanState
         TupleTableSlot *ss_ScanTupleSlot; /* pointer to slot in tuple table holding scan tuple */
 ```
 
-## Call Stack
+## Stack
 
 ```
 exec_simple_query
