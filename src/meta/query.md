@@ -4,6 +4,34 @@
 - [The Internals of PostgreSQL: 3 Query Processing](https://www.interdb.jp/pg/pgsql03/01.html)
 - [postgres.c](https://github.com/postgres/postgres/blob/master/src/backend/tcop/postgres.c)
 
+## Case
+
+```sql
+create table tb (a int, b text);
+
+insert into tb values (1, 'foo'), (2, 'bar');
+
+select * from tb;
+```
+
+## Fork
+
+`PostgresMain`
+
+```cpp
+main
+    PostmasterMain
+        InitProcessGlobals()
+        CreateDataDirLockFile()
+        ServerLoop
+            BackendStartup
+                fork_process
+                BackendRun
+                    PostgresMain(port->database_name, port->user_name);
+                    firstchar = ReadCommand(&input_message);
+                    exec_simple_query
+```
+
 ## exec_simple_query
 
 ```c
@@ -48,7 +76,7 @@ pg_analyze_and_rewrite_fixedparams // analyze and rewrite RawStmt, RawStmt -> Qu
 		QueryRewrite // don't rewrite utilities
 
 /* 3. Plan */
-pg_plan_queries // querytree_list -> plantree_list(PlannedStmt), plan just for dml(select, insert, update, delete, merge)
+pg_plan_queries // Query -> PlannedStmt, just for dml(select, insert, update, delete, merge)
 	pg_plan_query | planner | standard_planner | subquery_planner
 		/* primary planning entry point (may recurse for subqueries) */
 		root = subquery_planner(glob, parse, NULL, false, tuple_fraction);
@@ -73,7 +101,7 @@ PortalRun | PortalRunSelect
 	ExecutorRun | tandard_ExecutorRun | ExecutePlan // Processes the query plan until retrieved 'numberTuples' tuples
 		ExecProcNode | ExecSeqScan
 			ExecScan | ExecScanFetch | SeqNext // executor module
-				/* Access + Storage*/
+				/* Access + Storage */
 				table_scan_getnextslot | heap_getnextslot | heapgettup_pagemode
 					heapgetpage
 						ReadBufferExtended

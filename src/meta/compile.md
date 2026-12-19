@@ -2,25 +2,6 @@
 
 > 基于 macOS 15.4.1
 
-## Clone
-
-- pg 官方仓库：https://git.postgresql.org/git/postgresql.git
-- github 仓库：https://github.com/postgres/postgres.git
-- gitee 仓库：https://gitee.com/mirrors/PostgreSQL.git
-
-```sh
-git clone https://gitee.com/mirrors/PostgreSQL.git
-cd postgresql
-git checkout REL_16_11
-```
-
-## Version
-
-- PG 版本维护规则：https://www.postgresql.org/support/versioning/
-- 发布版命名规则：`REL_<主版本>_<维护版本>`
-- REL_16_11 处于 16 主版本的「稳定维护阶段」
-- 更新频率：每年发布一个主版本（15→16→17→18），每 1-2 个月发布一个维护版本（如 16_1→16_2→…→16_11）
-
 ## Make
 
 ```sh

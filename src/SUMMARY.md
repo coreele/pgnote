@@ -9,7 +9,6 @@
 - [Architecture](./meta/arch.md)
 - [Source](./meta/source.md)
 - [Compile](./meta/compile.md)
-- [Boot](./meta/boot.md)
 - [Query](./meta/query.md)
 
 ---
