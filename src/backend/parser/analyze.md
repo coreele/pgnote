@@ -4,12 +4,12 @@
 
 语义分析: 将以 `RawStmt` 节点为根的原始解析树(Parse Tree)，转换为 Query 节点树
 
-1. 相关函数: `parse_analyze_fixedparams`
-2. 核心流程: `RawStmt/parsetree` ----> `parse analysis（analyze.c）` + `ParseState` ----> `Query`
+- 相关函数: `parse_analyze_fixedparams`
+- 核心流程: `RawStmt/parsetree` ----> `parse analysis(analyze.c)` + `ParseState` ----> `Query`
 
 ## Structure
 
-`ParseState`: 语义分析的工作上下文（working context），转换 `ParseTree` 为 `Query` 结构的**临时结构**，生成 `Query` 后丢弃
+`ParseState`: 语义分析的工作上下文（working context），转换 `ParseTree` 为 `Query` 的**临时结构**，生成 `Query` 后丢弃
 
 ```cpp
 /* State information used during parse analysis */
@@ -50,20 +50,31 @@ typedef struct Query
 } Query;
 ```
 
-## Transform
+## TransformSelect
 
 `transformStmt` 处理三种不同 `select`
 
 > `select into` 会被视为 `create table as`，在 `transformOptionalselectInto` 中处理
 
-```cpp
+```c
 exec_simple_query | pg_analyze_and_rewrite_fixedparams | pg_analyze_and_rewrite_fixedparams
 	transformTopLevelStmt | transformOptionalselectInto
 		transformStmt
 			|   transformValuesClause      /* values (1, 2); */
-			|   transformselectStmt        /* select a, b from tb; */
+			|   transformselectStmt        /* select a, b from tb where a = 2; */
+                    transformFromClause 		/* from tb */
+                    transformTargetList 		/* select a, b */
+                    transformWhereClause		/* where a = 2 */
+                    transformSortClause
+                    transformGroupClause
+                    transformDistinctClause
+                    transformLimitClause
+                    transformWindowDefinitions
+                    transformLockingClause
 			|   transformSetOperationStmt  /* select a, b from tb union values (1, 2);*/
 ```
+
+## Case
 
 ```sql
 drop table if exists tb;
@@ -71,23 +82,20 @@ create table tb  as select n AS a, n * 10 AS b, n * 100 AS c FROM generate_serie
 select a, b FROM tb where a = 2;
 ```
 
-`transformselectStmt`
+## From
 
 ```cpp
-transformselectStmt
-	transformFromClause 		/* from tb */
-	transformTargetList 		/* select a, b */
-	transformWhereClause		/* where a = 2 */
-	transformSortClause
-	transformGroupClause
-	transformDistinctClause
-	transformLimitClause
-	transformWindowDefinitions
-	transformLockingClause
-	/* ... */
+transformFromClause
+	transformFromClauseItem
+		transformTableEntry
+			addRangeTableEntry
+				RangeVar -> parserOpenTable() -> Relation /* Access RelCache */
+				/* build RTE */
+				pstate->p_rtable = lappend(pstate->p_rtable, rte);
+				buildNSItemFromTupleDesc   /* NS = namespace */
 ```
 
-## Range
+### Range
 
 | 形态            | 阶段     | 说明          | 生成点                     | 挂载点                      |
 | --------------- | -------- | ------------- | -------------------------- | --------------------------- |
@@ -99,7 +107,6 @@ transformselectStmt
 | `RelOptInfo`    | 优化     | 代价与路径    | `build_simple_rel`         | `simple_rel_array`          |
 | `Relation`      | 缓存     | 运行时描述符  | `relation_open`            | RelCache                    |
 | `pg_class` 等   | 持久     | 目录元数据    | DDL / bootstrap            | 系统目录                    |
-
 
 ```cpp
 typedef struct Query
@@ -125,23 +132,6 @@ typedef enum RTEKind
 	/* ... */
 } RTEKind;
 ```
-
-## From
-
-```cpp
-transformFromClause
-	transformFromClauseItem
-		transformTableEntry
-			addRangeTableEntry
-				RangeVar -> parserOpenTable() -> Relation
-				/* build RTE */
-				pstate->p_rtable = lappend(pstate->p_rtable, rte);
-				buildNSItemFromTupleDesc
-```
-
-1. 通过语法分析得到的表名称被封装在 `RangeVar` 变量中
-2. `parserOpenTable`: 访问元数据检索 `Relation`
-3. 将 `relid` 添加到 `RangeTblEntry` 并构建名称空间 `Item` 以供后续分析列
 
 ### Cache
 
@@ -187,7 +177,7 @@ parserOpenTable /* parser/parse_relation.c: parser support routines dealing with
 				return rd;
 ```
 
-`RangeVarGetRelidExtended`:
+`RangeVarGetRelidExtended`: Relname -> Relid
 
 ```cpp
 RangeVarGetRelidExtended
@@ -285,7 +275,7 @@ transformTargetList /* parser/parse_target.c */
 
 ## Where
 
-`where a = 2`  ---> `qual = transformWhereClause`
+`where a = 2` ---> `qual = transformWhereClause`
 
 操作符元数据查询，`pg_operator` 元数据中重点关注
 
