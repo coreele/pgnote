@@ -1,5 +1,7 @@
 # tcop
 
+> tcop = traffic cop（调度前端请求到 parser / optimizer / executor 等）
+
 ```
 client (libpq / JDBC)
         │
