@@ -75,7 +75,7 @@ scan/join 之后不是"一串算子"，而是逐层叠加的 upper relation：
 	UPPERREL_WINDOW               窗口函数
 	UPPERREL_GROUP_AGG            GROUP BY / 聚合
 	UPPERREL_PARTIAL_GROUP_AGG    并行部分聚合
-	        │
+	        |
 base/join relation
 ```
 

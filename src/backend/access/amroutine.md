@@ -133,7 +133,7 @@ CREATE ACCESS METHOD ivfflat TYPE INDEX HANDLER ivfflathandler;
 除 in-tree 实现外，扩展同样通过 `CREATE ACCESS METHOD` 注册自定义 AM：
 
 - [orioledb](https://github.com/orioledb/orioledb/blob/3eb704e78be72a1825625e027fcedcee671d361b/sql/orioledb--1.0_prod.sql#L14)：table AM（`TYPE TABLE`），用 undo log 实现 MVCC，替代 heap 的就地更新，缓解表膨胀并降低 WAL 开销。
-- [pg_duckdb](https://github.com/duckdb/pg_duckdb/blob/ee38d3b540ecea1d93683ba99bdcec5632a21eaf/sql/pg_duckdb--1.0.0.sql#L138)：table AM（`TYPE TABLE），底层接入 DuckDB 的列式存储，面向 AP/OLAP 分析场景。
+- [pg_duckdb](https://github.com/duckdb/pg_duckdb/blob/ee38d3b540ecea1d93683ba99bdcec5632a21eaf/sql/pg_duckdb--1.0.0.sql#L138)：table AM（`TYPE TABLE`），底层接入 DuckDB 的列式存储，面向 AP/OLAP 分析场景。
 - [pgvector](https://github.com/pgvector/pgvector/blob/468fc77093e4d92596dab5d0943633fc8eef24e1/sql/vector.sql#L355-L364)：index AM（`TYPE INDEX`），注册 `ivfflat` / `hnsw` 两种索引，为向量类型提供近似最近邻检索，即开头 `pg_am` 中的 `ivfflat` / `hnsw` 两行。
 
 ## 小结
