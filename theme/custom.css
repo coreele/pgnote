@@ -12,6 +12,11 @@ pre {
     overflow-x: auto;
 }
 
+/* 代码块中 tab 渲染为 4 个空格 */
+pre, code {
+    tab-size: 4;
+}
+
 .content img {
     max-width: min(100%, 600px); /* 取两者较小值 */
     height: auto;
