@@ -9,7 +9,7 @@
 
 ## Structure
 
-`ParseState`: 语义分析的工作上下文（working context），转换 `ParseTree` 为 `Query` 的**临时结构**，生成 `Query` 后丢弃
+`ParseState`: 语义分析的工作上下文，转换 `ParseTree` 为 `Query` 的**临时结构**，生成 `Query` 后丢弃
 
 ```cpp
 /* State information used during parse analysis */
@@ -26,7 +26,7 @@ struct ParseState
 };
 ```
 
-`Query`: 语义分析的**产物**，一棵可交给优化器的查询树；携带命令类型、`rtable`、`targetList` 等已解析信息，贯穿后续规划与执行
+`Query`: 语义分析的产物，一棵可交给优化器的查询树；携带命令类型、`rtable`、`targetList` 等已解析信息，贯穿后续规划与执行
 
 ```cpp
 typedef struct Query
@@ -312,4 +312,16 @@ transformWhereClause
 				result->args = args
 
 qry->jointree = makeFromExpr(pstate->p_joinlist, qual);
+```
+
+## Hook
+
+```c
+/* Hook for plugins to get control at end of parse analysis */
+typedef void (*post_parse_analyze_hook_type) (ParseState *pstate,
+											  Query *query,
+											  JumbleState *jstate);
+
+/* Hook for plugins to get control at end of parse analysis */
+post_parse_analyze_hook_type post_parse_analyze_hook = NULL;
 ```

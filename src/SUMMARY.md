@@ -20,7 +20,6 @@
 - [Parser](./backend/parser/parser.md)
   - [Parse](./backend/parser/parse.md)
   - [Analyze](./backend/parser/analyze.md)
-  - [Rewrite](./backend/parser/rewrite.md)
   - [README](./backend/parser/README.md)
 - [Optimizer](./backend/optimizer/optimizer.md)
   - [Overview](./backend/optimizer/overview.md)
