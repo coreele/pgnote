@@ -58,20 +58,21 @@ typedef struct Query
 
 ```c
 exec_simple_query | pg_analyze_and_rewrite_fixedparams | pg_analyze_and_rewrite_fixedparams
-	transformTopLevelStmt | transformOptionalselectInto
-		transformStmt
-			|   transformValuesClause      /* values (1, 2); */
-			|   transformselectStmt        /* select a, b from tb where a = 2; */
-                    transformFromClause 		/* from tb */
-                    transformTargetList 		/* select a, b */
-                    transformWhereClause		/* where a = 2 */
-                    transformSortClause
-                    transformGroupClause
-                    transformDistinctClause
-                    transformLimitClause
-                    transformWindowDefinitions
-                    transformLockingClause
-			|   transformSetOperationStmt  /* select a, b from tb union values (1, 2);*/
+    parse_analyze_fixedparams
+        transformTopLevelStmt | transformOptionalselectInto
+            transformStmt
+                |   transformValuesClause      /* values (1, 2); */
+                |   transformselectStmt        /* select a, b from tb where a = 2; */
+                        transformFromClause 		/* from tb */
+                        transformTargetList 		/* select a, b */
+                        transformWhereClause		/* where a = 2 */
+                        transformSortClause
+                        transformGroupClause
+                        transformDistinctClause
+                        transformLimitClause
+                        transformWindowDefinitions
+                        transformLockingClause
+                |   transformSetOperationStmt  /* select a, b from tb union values (1, 2);*/
 ```
 
 ## Case
@@ -325,3 +326,10 @@ typedef void (*post_parse_analyze_hook_type) (ParseState *pstate,
 /* Hook for plugins to get control at end of parse analysis */
 post_parse_analyze_hook_type post_parse_analyze_hook = NULL;
 ```
+
+常见用途
+
+- 前置拦截：拦无 `WHERE` 的写操作、禁用高危函数
+- 查询改写：改 `Query` 补过滤或重写（注意 Plan Cache）
+- 审计血缘：按 OID 统计表/列访问，比正则准
+- 指标对齐：登记指纹，串联规划与执行统计
