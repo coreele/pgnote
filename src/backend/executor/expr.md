@@ -24,6 +24,8 @@ exec_simple_query
                         EEO_DISPATCH | EEO_CASE | EEO_NEXT
 ```
 
+> Expression Evaluation Opcode
+
 ## Where
 
 `select * from tb where a = 1`

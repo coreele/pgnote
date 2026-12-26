@@ -1,7 +1,7 @@
 # Planner
 
 ```text
-SQL ---- Query  ---- Path(s)  ---- Plan ---- PlanState
+SQL ---- Query  ---- Path(s)  ---- Plan
 ```
 
 ```c
@@ -39,7 +39,7 @@ standard_planner
 		                set_rel_pathlist
 			                set_plain_rel_pathlist
 				                create_seqscan_path
-				                create_index_paths 
+				                create_index_paths
 				                create_tidscan_paths
                     make_rel_from_joinlist /* Generate access paths for the entire join tree */
             create_grouping_paths

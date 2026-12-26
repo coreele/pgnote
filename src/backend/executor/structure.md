@@ -47,22 +47,92 @@ typedef struct SeqScanState
         TupleTableSlot *ss_ScanTupleSlot; /* pointer to slot in tuple table holding scan tuple */
 ```
 
-## Stack
+## ExecInitNode
 
+```cpp
+CreatePortal /* Create unnamed portal to run the query or queries in */
+PortalDefineQuery /* A simple subroutine to establish a portal's query */
+PortalStart /* Prepare a portal for execution */
+	CreateQueryDesc /* Create QueryDesc in portal's context */
+    ExecutorStart
+        standard_ExecutorStart
+            CreateExecutorState
+            InitPlan
+                planstate = ExecInitNode(plan, estate, eflags);
+                    ExecInitSeqScan
+                        scanstate->ss.ps.plan = (Plan *) node;
+                        scanstate->ss.ps.ExecProcNode = ExecSeqScan; /* ExecProcNode */
+                tupType = ExecGetResultType(planstate);
+                queryDesc->tupDesc = tupType;
+	            queryDesc->planstate = planstate;
+    portal->queryDesc = queryDesc
+    portal->tupDesc = queryDesc->tupDesc;
+    receiver = CreateDestReceiver(dest);
+
+PortalRun /* Run a portal's query or queries */
+    MarkPortalActive
+        portal->status = PORTAL_ACTIVE;
+    PortalRunSelect
+        ExecutorRun | tandard_ExecutorRun
+            ExecutePlan
+            /* It accepts the query descriptor from the traffic cop and executes the query plan */
+            /* ... */
+
+PortalDrop /* PORTAL_DEFINED */
 ```
-exec_simple_query
-    PortalStart
-        ExecutorStart
-            standard_ExecutorStart
-                estate = CreateExecutorState();
-                    estate->es_query_cxt = qcontext;
-                queryDesc->estate = estate; /* Build EState, switch into per-query memory context for startup */
-                InitPlan
-                    ExecInitNode
-                        ExecInitSeqScan
-                            scanstate = makeNode(SeqScanState);
-                            scanstate->ss.ps.plan = (Plan *) node;
-                            scanstate->ss.ps.state = estate;
-                            scanstate->ss.ps.ExecProcNode = ExecSeqScan;
-                            ExecInitScanTupleSlot /* create slot with the appropriate rowtype */
+
+## `ExecutePlan`
+
+Processes the query plan until we have retrieved 'numberTuples' tuples, moving in the specified direction.
+
+```cpp
+/* Loop until we've processed the proper number of tuples from the plan. */
+for (;;)
+{
+    /* Reset the per-output-tuple exprcontext */
+    ResetPerTupleExprContext(estate);
+
+    /* Execute the plan and obtain a tuple */
+    slot = ExecProcNode(planstate);
+
+    /* send the tuple somewhere */
+    dest->receiveSlot(slot, dest)
+
+    /*
+     * check our tuple count.. if we've processed the proper number then
+     * quit, else loop again and process more tuples.  Zero numberTuples
+     * means no limit.
+     */
+    current_tuple_count++;
+    if (numberTuples && numberTuples == current_tuple_count)
+        break;
+}
+```
+
+## `ExecProcNode`
+
+```cpp
+ExecProcNode | ExecSeqScan
+	ExecScan | ExecScanFetch | SeqNext // executor module
+		/* Access + Storage */
+		table_scan_getnextslot | heap_getnextslot | heapgettup_pagemode
+			heapgetpage
+				ReadBufferExtended | ReadBuffer_common
+				LockBuffer(buffer, BUFFER_LOCK_SHARE);
+
+				BufferGetPage | BufferGetBlock
+					return (Block) (BufferBlocks + ((Size) (buffer - 1)) * BLCKSZ);
+
+				for (lineoff = FirstOffsetNumber; lineoff <= lines; lineoff++)
+					PageGetItemId // Returns an item identifier of a page.
+						return &((PageHeader) page)->pd_linp[offsetNumber - 1];
+					PageGetItem // Retrieves an item on the given page.
+						return (Item) (((char *) page) + ItemIdGetOffset(itemId));
+
+					// True if heap tuple satisfies a time qual
+					HeapTupleSatisfiesVisibility | HeapTupleSatisfiesMVCC
+					HeapCheckForSerializableConflictOut
+					scan->rs_vistuples[ntup++] = lineoff;
+
+				LockBuffer(buffer, BUFFER_LOCK_UNLOCK);
 ```

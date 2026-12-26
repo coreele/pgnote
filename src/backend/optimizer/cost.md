@@ -2,6 +2,8 @@
 
 参考文档: [https://www.interdb.jp/pg/pgsql03/02.html](https://www.interdb.jp/pg/pgsql03/02.html)
 
+## Case
+
 ```sql
 DROP TABLE IF EXISTS tbl;
 CREATE TABLE tbl (id int PRIMARY KEY, data int);
@@ -19,6 +21,14 @@ Indexes:
     "tbl_data_idx" btree (data)
 ```
 
+```sql
+EXPLAIN SELECT * FROM tbl WHERE id <= 8000;
+                       QUERY PLAN
+--------------------------------------------------------
+ Seq Scan on tbl  (cost=0.00..170.00 rows=8000 width=8)
+   Filter: (id <= 8000)
+```
+
 ```c
 make_one_rel
 	set_base_rel_pathlists
@@ -32,14 +42,6 @@ make_one_rel
 ```
 
 ## SeqScan
-
-```sql
-EXPLAIN SELECT * FROM tbl WHERE id <= 8000;
-                       QUERY PLAN                       
---------------------------------------------------------
- Seq Scan on tbl  (cost=0.00..170.00 rows=8000 width=8)
-   Filter: (id <= 8000)
-```
 
 ```c
 pg_plan_query | planner | standard_planner | subquery_planner
@@ -57,7 +59,7 @@ pg_plan_query | planner | standard_planner | subquery_planner
 
 ```sql
 EXPLAIN SELECT id, data FROM tbl WHERE data <= 240;
-                                QUERY PLAN                                 
+                                QUERY PLAN
 ---------------------------------------------------------------------------
  Index Scan using tbl_data_idx on tbl  (cost=0.29..13.49 rows=240 width=8)
    Index Cond: (data <= 240)
@@ -83,12 +85,11 @@ pg_plan_query | planner | standard_planner | subquery_planner
 
 ![](assets/index_cost.png)
 
-
 ## Sort
 
 ```sql
 postgres=# EXPLAIN SELECT id, data FROM tbl WHERE data <= 240 ORDER BY id;
-                                   QUERY PLAN                                    
+                                   QUERY PLAN
 ---------------------------------------------------------------------------------
  Sort  (cost=22.97..23.57 rows=240 width=8)
    Sort Key: id
@@ -139,11 +140,10 @@ typedef struct QualCost
 } QualCost;
 ```
 
-
 ```sql
 postgres=# EXPLAIN SELECT data + 1 FROM tbl
 WHERE id <= 8000 AND now() > '1990-01-01';
-                                   QUERY PLAN                                    
+                                   QUERY PLAN
 ---------------------------------------------------------------------------------
  Result  (cost=0.01..190.00 rows=8000 width=4)
    One-Time Filter: (now() > '1990-01-01 00:00:00+08'::timestamp with time zone)

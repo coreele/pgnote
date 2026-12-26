@@ -59,6 +59,13 @@ typedef struct TupleTableSlot
  typedef struct VirtualTupleTableSlot
 ```
 
+| 类型               | 典型来源                     | 侧重点                                |
+| :----------------- | :--------------------------- | :------------------------------------ |
+| Buffer Tuple Slot  | SeqScan / IndexScan          | 借用缓冲区页内元组，注意 Pin 生命周期 |
+| Heap Tuple Slot    | 物化后或独立构造的 HeapTuple | 拥有独立元组内存，适合跨阶段暂存      |
+| Minimal Tuple Slot | Sort / HashJoin / 物化缓冲   | 去掉系统列（ctid/xmin 等），省空间    |
+| Virtual Tuple Slot | ProjectSet / 常量投影        | 只有 Datum 数组，零序列化开销         |
+
 Virtual functions
 
 ```c

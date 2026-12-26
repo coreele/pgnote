@@ -1,6 +1,6 @@
 # Join
 
-> src/backend/optimizer/path/joinpath.c
+参考文档: [https://www.interdb.jp/pg/pgsql03/05/index.html](https://www.interdb.jp/pg/pgsql03/05/index.html)
 
 ## Tables
 
