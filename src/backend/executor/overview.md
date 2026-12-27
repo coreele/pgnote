@@ -4,10 +4,10 @@
 
 `Client <----> TCop <----> Portal <----> Executor <----> Access <----> [ Buffer/WAL ] <----> Storage`
 
-- `Storage --> Access`：数据从磁盘 Page（二进制块）转换成了 HeapTuple（原始行）。
-- `Access --> Executor`：数据从物理行被包装进了TupleTableSlot（统一的槽位，屏蔽了是索引行还是表行的差异）。
-- `Executor --> Portal`：数据经过计算，变成了最终结果行。
-- `Portal --> Client`：数据被 `DestReceiver` 序列化为网络字节流。
+- `Storage --> Access`：数据从磁盘 Page（二进制块）转换成了 HeapTuple（原始行）
+- `Access --> Executor`：数据从物理行被包装进了TupleTableSlot（统一的槽位，屏蔽了是索引行还是表行的差异）
+- `Executor --> Portal`：数据经过计算，变成了最终结果行
+- `Portal --> Client`：数据被 `DestReceiver` 序列化为网络字节流
 
 ## Lifetime
 
@@ -36,7 +36,7 @@ PortalStart /* Prepare a portal for execution */
         standard_ExecutorStart
             CreateExecutorState
             InitPlan
-                /* ... */
+            /* ... */
     portal->queryDesc = queryDesc
     portal->tupDesc = queryDesc->tupDesc;
     receiver = CreateDestReceiver(dest);
