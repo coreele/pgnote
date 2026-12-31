@@ -2,11 +2,12 @@
 
 ![](../../storage/assets/insert.svg)
 
-- 调试语句：`insert into tb values(1)`
-- insert 核心流程梳理，将从最简单的插入数据开始，逐步讨论事务、锁、资源管理等相关内容
-- 调试语句：`insert into tb values(1)`
+```sql
+create table tb(a int);
+insert into tb values(1)
+```
 
-## 概览
+## Overview
 
 ```cpp
 start_xact_command
@@ -19,7 +20,7 @@ EndCommand
 finish_xact_command
 ```
 
-## `ProcessQuery`
+## `ExecModifyTable`
 
 ```cpp
 /* ... */
@@ -130,23 +131,19 @@ finish_xact_command
     xact_started = false;
 ```
 
-## Hint Bits
+## Hint Bits*
 
-依赖扩展: [`pageinspect`](../../../tools/pageinspect.md): 用于直接查看页面和元组信息
+扩展: [`pageinspect`](../../../tools/pageinspect.md): 直接查看页面和元组信息
 
 ```sql
 drop table if exists tb;
 create table tb(a int);
-```
 
-关闭自动提交并插入数据
-
-```sql
 \set AUTOCOMMIT off
 insert into tb values (1);
 ```
 
-插入后不提交，此时新开一个 psql 客户端无法查询到 tb 中的数据，但是使用 pageinspect 工具可以看到已经有记录已经占据了页面空间，upper 为 8160
+插入后不提交，客户端无法查询到 tb 中的数据，使用 pageinspect 工具可以看到已经有记录已经占据了页面空间，upper 为 8160
 
 ```sql
 select from tb;
@@ -161,7 +158,7 @@ select * from page_header(get_raw_page('tb', 0));
 (1 row)
 ```
 
-此时 t_xmin 表示插入数据的事务 id
+查询第一条记录的元祖头部信息：
 
 ```sql
 select lp, lp_off, lp_flags, lp_len, t_xmin, t_xmax, t_field3, t_ctid, t_infomask from heap_page_items(get_raw_page('tb', 0));
@@ -182,13 +179,7 @@ select lp, lp_off, lp_flags, lp_len, t_xmin, t_xmax, t_field3, t_ctid, t_infomas
 `t_ctid`: 物理指针, 指向最新版本
 `t_infomask`: 状态信息， `HEAP_XMAX_INVALID`
 
-此时执行提交
-
-```sql
-commit;
-```
-
-再次使用 heap_page_items 发现 `t_infomask` 无变化
+此时执行提交: `commit;`；再次使用 heap_page_items 发现 `t_infomask` 无变化
 
 ```sql
 select lp, lp_off, lp_flags, lp_len, t_xmin, t_xmax, t_field3, t_ctid, t_infomask from heap_page_items(get_raw_page('tb', 0));
@@ -199,11 +190,7 @@ select lp, lp_off, lp_flags, lp_len, t_xmin, t_xmax, t_field3, t_ctid, t_infomas
 +----+--------+----------+--------+--------+--------+----------+--------+------------+
 ```
 
-另启客户端访问一下 tb
-
-```sql
-select from tb;
-```
+另启客户端访问 tb: `select from tb;` 并访问元祖头部信息：
 
 ```sql
 select lp, lp_off, lp_flags, lp_len, t_xmin, t_xmax, t_field3, t_ctid, t_infomask from heap_page_items(get_raw_page('tb', 0));
@@ -214,21 +201,13 @@ select lp, lp_off, lp_flags, lp_len, t_xmin, t_xmax, t_field3, t_ctid, t_infomas
 +----+--------+----------+--------+--------+--------+----------+--------+------------+
 ```
 
-再次使用 `heap_page_items` 发现 `t_infomask` 变为 2304 = 2048 + 256 = `HEAP_XMIN_COMMITTED` + `HEAP_XMAX_INVALID`
+`t_infomask` 变为 2304 = 2048 + 256 = `HEAP_XMIN_COMMITTED` + `HEAP_XMAX_INVALID`
 
-解释：基于 Hint Bits 的延迟状态更新
-
-Hint Bits 是 CLOG 的缓存，提交/回滚时不改数据页，首次访问时再回填。
-
-| 阶段     | 动作                     | 页上 `t_infomask`                    |
-| -------- | ------------------------ | ------------------------------------ |
-| COMMIT   | 只写 WAL + CLOG          | `XMIN_COMMITTED` 仍为 0              |
-| 首次访问 | 查 CLOG → Buffer 设 hint | 置 `HEAP_XMIN_COMMITTED`             |
-| ROLLBACK | 不改页                   | 后续置 `HEAP_XMIN_INVALID`，行不可见 |
+解释：基于 Hint Bits 的延迟状态更新。Hint Bits 是 CLOG 的缓存，提交/回滚时不改数据页，首次访问时再回填。
 
 目的：提交轻量，避免为 hint 同步刷大量数据页。
 
-## WAL 日志
+## WAL
 
 ```sql
 DROP TABLE IF EXISTS tb;

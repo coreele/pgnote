@@ -1,5 +1,7 @@
 # update
 
+update: 删除旧版本，插入新版本
+
 观测 UPDATE 的 MVCC 新版本、HOT vs cold、hint bit，以及 VACUUM prune 后的 `LP_REDIRECT`。机制见 [Why & How: HOT](./hot.md)；锁顺序见 [Lock in update](../../storage/lmgr/update.md)。
 
 - 调试：`pageinspect` 的 `heap_page_items` / `bt_page_items`
@@ -8,11 +10,11 @@
 
 `t_infomask2` 低 11 bit = `natts`（本例 2）。HOT 标志叠在上面：
 
-| `t_infomask2` | 含义                            |
-| ------------- | ------------------------------- |
-| 2             | 仅 `natts`                      |
-| 16386         | `HEAP_HOT_UPDATED (0x4000)` + 2 |
-| 32770         | `HEAP_ONLY_TUPLE (0x8000)` + 2  |
+| t_infomask2 | 含义                            |
+| ----------- | ------------------------------- |
+| 2           | 仅 `natts`                      |
+| 16386       | `HEAP_HOT_UPDATED (0x4000)` + 2 |
+| 32770       | `HEAP_ONLY_TUPLE (0x8000)` + 2  |
 
 `t_infomask`：`HEAP_XMIN_COMMITTED=256`，`HEAP_XMAX_COMMITTED=1024`，`HEAP_XMAX_INVALID=2048`，`HEAP_UPDATED=8192`（新版本）。`lp_flags`：1=`LP_NORMAL`，2=`LP_REDIRECT`，3=`LP_DEAD`，0=`LP_UNUSED`。
 

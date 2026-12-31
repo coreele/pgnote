@@ -26,25 +26,25 @@ postgres=# select * from pg_am;
 
 源码：`include/access/tableam.h`、`include/access/amapi.h`、`backend/access/table/`、`backend/access/index/`。
 
-## 分层
+## Handler
 
 ```text
-executor / commands / DDL / VACUUM / optimizer
+    executor / commands / DDL / VACUUM / optimizer
         │  table_*()                       │  index_*()
         ▼                                  ▼
-   Relation->rd_tableam            Relation->rd_indam        ← relcache 缓存
+    Relation->rd_tableam            Relation->rd_indam        ← relcache 缓存
         │                                  │
         ▼                                  ▼
-   TableAmRoutine                   IndexAmRoutine           ← handler 返回的 vtable
+    TableAmRoutine                   IndexAmRoutine           ← handler 返回的 vtable
         │                                  │
-   heapam_handler.c                 bthandler / hashhandler / ...
+    heapam_handler.c                 bthandler / hashhandler / ...
         │                                  │
-   heapam.c / vacuumlazy.c ...      nbtree.c / hash.c / ...
+    heapam.c / vacuumlazy.c ...      nbtree.c / hash.c / ...
 ```
 
-要点：上层**从不**直接调 `heap_insert` / `btgettuple`，只经过 `table_*` / `index_*` 转发。
+上层直接调 `heap_insert` / `btgettuple`，只经过 `table_*` / `index_*` 转发。
 
-## 查询
+## `GetTableAmRoutine`
 
 `pg_class.relam` → `pg_am.amhandler`（regproc）、`pg_am.amtype`（`AMTYPE_TABLE 't'` / `AMTYPE_INDEX 'i'`）。
 
@@ -105,7 +105,7 @@ heap 的填法见 `heapam_methods`（heapam_handler.c:2545），由 `heap_tablea
 
 btree 的例子：`bthandler()`（nbtree.c:96）逐字段填好后返回。
 
-## 索引扫描
+## Index Scan
 
 ```text
 index_beginscan  -> rd_indam->ambeginscan
@@ -116,7 +116,7 @@ index_getnext_slot
 index_endscan    -> rd_indam->amendscan
 ```
 
-## 注册
+## Create AM
 
 ```sql
 CREATE ACCESS METHOD duckdb
@@ -136,7 +136,7 @@ CREATE ACCESS METHOD ivfflat TYPE INDEX HANDLER ivfflathandler;
 - [pg_duckdb](https://github.com/duckdb/pg_duckdb/blob/ee38d3b540ecea1d93683ba99bdcec5632a21eaf/sql/pg_duckdb--1.0.0.sql#L138)：table AM（`TYPE TABLE`），底层接入 DuckDB 的列式存储，面向 AP/OLAP 分析场景。
 - [pgvector](https://github.com/pgvector/pgvector/blob/468fc77093e4d92596dab5d0943633fc8eef24e1/sql/vector.sql#L355-L364)：index AM（`TYPE INDEX`），注册 `ivfflat` / `hnsw` 两种索引，为向量类型提供近似最近邻检索，即开头 `pg_am` 中的 `ivfflat` / `hnsw` 两行。
 
-## 小结
+## Summary
 
 | 项目          | Table AM                                    | Index AM                                  |
 | ------------- | ------------------------------------------- | ----------------------------------------- |

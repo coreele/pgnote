@@ -29,8 +29,6 @@ UPDATE tb SET val = val * 10 WHERE id = 1;
 SELECT * FROM tb;
 ```
 
----
-
 ## 2. 为何需要
 
 无 HOT 时，每次 UPDATE 即使索引列不变也要：
@@ -42,8 +40,6 @@ HOT 把「索引列没变」收成**单页**约束：整条链共享一个索引
 
 不能跨页续链：跨页就无法只靠本页操作回收，索引查找也会多一次堆页 I/O。空间不够或索引列变了，链在此结束，新版本走 **cold update**（新索引项）。
 
----
-
 ## 3. 何时能 HOT
 
 两条件同时成立才是 HOT update；只满足第一项叫 **HOT-safe**，仍可能因没空间而 cold：
@@ -54,8 +50,6 @@ HOT 把「索引列没变」收成**单页**约束：整条链共享一个索引
 | 新版本能放进**同一堆页** | 当前页空闲（必要时可先 prune）≥ 新元组。                                                  |
 
 无索引时同页有空就 HOT。观测索引膨胀必须先建索引。
-
----
 
 ## 4. 链与 prune
 
@@ -73,8 +67,6 @@ Index -> lp[1] LP_REDIRECT --> lp[2]
 索引始终指向 **root**（lp 1）。HOT 新版本没有自己的索引项：Index Scan 先落到 root，再沿 `t_ctid` 找到活元组；Seq Scan 扫每个 lp，不用跟链。
 
 v1 对所有快照都不可见后，prune 收回它的元组体，但 root 这个槽还在——改成 `LP_REDIRECT`（`lp_off` = 活元组的 OffsetNumber）。索引仍是 `(0,1)`。这就是 [update](./update.md) 里 `VACUUM` 之后的页。
-
----
 
 ## 5. 路径
 
@@ -101,8 +93,6 @@ HOT 时打标志、写 `pd_prune_xid`（`PageSetPrunable`），给后续页内�
 
 **Prune：** `heap_page_prune_opt` / `heap_page_prune` 如何缩短这条链、何时真正动手，见 [Page Prune](./prune.md)。
 
----
-
 ## 6. 源码入口
 
 - 设计：`src/backend/access/heap/README.HOT`
@@ -111,8 +101,6 @@ HOT 时打标志、写 `pd_prune_xid`（`PageSetPrunable`），给后续页内�
 - 标志：`HEAP_HOT_UPDATED` / `HEAP_ONLY_TUPLE`（`htup_details.h`，`infomask2`）
 - 索引插入：`ExecInsertIndexTuples`（非 HOT）
 - WAL：`log_heap_update`（HOT 与 cold 不同 flags）
-
----
 
 ## 7. 小结
 
